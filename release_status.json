@@ -14,7 +14,6 @@
   "load_test_passed": 600,
   "load_test_failed": 0,
   "end_to_end_baseline_run": false,
-  "publicly_published": false,
   "contains_upstream_assets": false,
   "contains_scene_snapshots": false,
   "optional_known_goal_demo_included": true,
@@ -28,5 +27,6 @@
       "max_wall_seconds": 1000.0,
       "completion_mode": "target_inside"
     }
-  }
+  },
+  "repository_url": "https://github.com/mingao-TAN/find2act-bench"
 }
