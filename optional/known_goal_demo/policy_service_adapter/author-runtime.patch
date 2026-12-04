@@ -1,0 +1,2218 @@
+diff --git a/scripts/b1k/serve_b1k.py b/scripts/b1k/serve_b1k.py
+--- a/scripts/b1k/serve_b1k.py
++++ b/scripts/b1k/serve_b1k.py
+@@ -39,12 +39,20 @@
+     port: int = 8000
+     # Record the policy's behavior for debugging.
+     record: bool = False
++    # Quartz workspace additions (2025-winner inference measures; off unless given; docs/phase-5-adopting-2025-systems.md):
++    # gripper re-open rule table (outputs/adopt/gripper_table.json), and action compression, e.g.
++    # --action_horizon 26 --compress_from 26 --compress_to 20 (execute 26 planned steps in 20, ~1.3x faster).
++    gripper_table: str | None = None
++    compress_from: int | None = None
++    compress_to: int | None = None
+ 
+ 
+ def main(args: Args) -> None:
+     # Load task from registry
+     task_bucket, task_name = args.task.split("/")
+-    task_prompt = TASK_REGISTRY[task_bucket][task_name]
++    # Quartz workspace addition: `--task b1k/auto` serves every task; the prompt follows each request's task_id
++    auto_task = task_name == "auto"
++    task_prompt = None if auto_task else TASK_REGISTRY[task_bucket][task_name]
+     # log the prompt used
+     logging.info(f"Using robot: {args.robot}, prompt: {task_prompt}")
+     
+@@ -68,11 +76,17 @@
+     policy = B1KPolicyWrapper(
+         policy=policy,
+         robot=args.robot,
+-        text_prompt=task_prompt,
++        text_prompt=task_prompt or "",
+         control_mode=args.control_mode,
+         action_horizon=args.action_horizon,
+         max_len=config.model.action_horizon,
++        gripper_table=args.gripper_table,
++        task_name=None if auto_task else task_name,
++        compress_from=args.compress_from,
++        compress_to=args.compress_to,
+     )
++    logging.info("Inference measures: gripper_table=%s compress=%s->%s, action_horizon=%d, replan every %d steps",
++                 args.gripper_table, args.compress_from, args.compress_to, args.action_horizon, policy.execute_steps)
+ 
+     hostname = socket.gethostname()
+     local_ip = socket.gethostbyname(hostname)
+@@ -83,6 +97,7 @@
+         host="0.0.0.0",
+         port=args.port,
+         metadata=policy_metadata,
++        auto_task=auto_task,
+     )
+     server.serve_forever()
+ 
+diff --git a/scripts/b1k/train_b1k.py b/scripts/b1k/train_b1k.py
+--- a/scripts/b1k/train_b1k.py
++++ b/scripts/b1k/train_b1k.py
+@@ -1,4 +1,5 @@
+ import dataclasses
++import os
+ import functools
+ import logging
+ import platform
+@@ -287,6 +288,14 @@
+     config: _config.TrainConfig, init_rng: at.KeyArrayLike, mesh: jax.sharding.Mesh, *, resume: bool
+ ) -> tuple[training_utils.TrainState, Any]:
+     tx = _optimizer.create_optimizer(config.optimizer, config.lr_schedule, weight_decay_mask=None)
++    # Quartz workspace addition: log the schedule the optimizer ACTUALLY uses (WSD override included), so a run's
++    # learning rate is verifiable from its log -- also after a resume with changed settings.
++    _sched = _optimizer.wsd_from_env(config.lr_schedule) or config.lr_schedule.create()
++    _n = config.num_train_steps
++    _pts = sorted({0, 100, 500, 1000, 5000, 10000, _n // 4, _n // 2, (3 * _n) // 4, _n - 1} & set(range(_n)))
++    logging.info(f"LRSCHED source={'B1K_WSD=' + os.environ['B1K_WSD'] if os.environ.get('B1K_WSD') else type(config.lr_schedule).__name__} "
++                 f"peak={config.lr_schedule.peak_lr:g} warmup={config.lr_schedule.warmup_steps} steps={_n} "
++                 + " ".join(f"lr@{p}={float(_sched(p)):.3e}" for p in _pts))
+ 
+     def init(rng: at.KeyArrayLike, partial_params: at.Params | None = None) -> training_utils.TrainState:
+         rng, model_rng = jax.random.split(rng)
+@@ -394,6 +403,50 @@
+ 
+ def main(config: _config.TrainConfig):
+     init_logging()
++    # --- Quartz workspace addition: multi-node training, opt-in via B1K_MULTIHOST=1. Upstream openpi never calls
++    # jax.distributed.initialize(), so every process would see only its own node's GPUs and train alone. With no
++    # arguments JAX auto-detects the Slurm topology (SLURM_JOB_ID, SLURM_NTASKS, SLURM_PROCID, SLURM_STEP_NODELIST);
++    # launch with `srun --ntasks-per-node=1` so each node runs one process owning its 4 GPUs. Must run before any
++    # JAX computation (it is placed after init_logging(), which does not touch JAX -- placed before, the
++    # confirmation log line was silently dropped because logging was not yet configured). Single-node runs are
++    # unaffected.
++    if os.environ.get("B1K_MULTIHOST") == "1":
++        coord = os.environ.get("B1K_COORDINATOR")
++        if coord:
++            # Explicit coordinator on a verified PRIVATE IP (set by the job's rendezvous stage). Auto-detection uses
++            # the first node's hostname, which on Quartz resolves to the PUBLIC interface -- the suspected cause of
++            # the "worker never joins the master" failure. Bounded, so a failed join errors instead of hanging.
++            # local_device_ids MUST be passed explicitly. If ANY of the four arguments is None, JAX falls back to
++            # its Slurm cluster detector for that argument, and the detector assumes the standard "one process per
++            # GPU" layout: it returns local_device_ids = [SLURM_LOCALID] and pins the process to that single GPU.
++            # We run ONE process per node owning all 4 GPUs, so every process was pinned to device 0 and JAX saw
++            # 2 devices instead of 8 -- job 10563089 died at `Number of devices 2 must be divisible by the number
++            # of FSDP devices 4` (T40). The 2 x 1-GPU tests could not expose this. SLURM_GPUS_ON_NODE is what Slurm
++            # reports for this step; B1K_LOCAL_DEVICES overrides it.
++            _ndev = int(os.environ.get("B1K_LOCAL_DEVICES") or os.environ.get("SLURM_GPUS_ON_NODE") or 0)
++            if _ndev <= 0:
++                raise RuntimeError("multi-host: cannot determine the GPU count on this node (SLURM_GPUS_ON_NODE "
++                                   "unset). Set B1K_LOCAL_DEVICES to the GPUs per process.")
++            jax.distributed.initialize(coordinator_address=coord, num_processes=int(os.environ["SLURM_NTASKS"]),
++                                       process_id=int(os.environ["SLURM_PROCID"]), initialization_timeout=180,
++                                       local_device_ids=list(range(_ndev)))
++        else:
++            jax.distributed.initialize()
++        logging.info(f"multi-host: process {jax.process_index()}/{jax.process_count()}, "
++                     f"{jax.local_device_count()} local / {jax.device_count()} global devices")
++    # GUARD against the silent failure of smoke job 10552854 (21 Sep): srun launched one task per node, but
++    # B1K_MULTIHOST never reached python, so each node trained ALONE -- same data, same seed, identical logs, and it
++    # looked like success. If Slurm started several tasks in this step but JAX sees one process, stop.
++    if os.environ.get("B1K_MULTIHOST") == "1":
++        _want = int(os.environ.get("B1K_LOCAL_DEVICES") or os.environ.get("SLURM_GPUS_ON_NODE") or 0)
++        if _want and jax.local_device_count() != _want:
++            raise RuntimeError(f"multi-host: this process owns {jax.local_device_count()} GPU(s) but Slurm gave the "
++                               f"node {_want}. Every GPU would sit idle or the mesh would fail (T40).")
++    _step_tasks = int(os.environ.get("SLURM_STEP_NUM_TASKS", "1"))
++    if _step_tasks > 1 and jax.process_count() == 1:
++        raise RuntimeError(f"srun started {_step_tasks} tasks but JAX sees 1 process: every task would train "
++                           f"independently on identical data. Set B1K_MULTIHOST=1 (exported, not a prefix on `cd`).")
++
+     logging.info(f"Running on: {platform.node()}")
+ 
+     if config.batch_size % jax.device_count() != 0:
+@@ -401,7 +454,13 @@
+             f"Batch size {config.batch_size} must be divisible by the number of devices {jax.device_count()}."
+         )
+ 
+-    jax.config.update("jax_compilation_cache_dir", str(epath.Path("~/.cache/jax").expanduser()))
++    # Quartz workspace patch: upstream hardcodes ~/.cache/jax. $HOME here is quota- and inode-constrained and
++    # the project rule is that nothing is cached there. Because this is an explicit jax.config.update(),
++    # the JAX_COMPILATION_CACHE_DIR environment variable CANNOT override it -- it has to be patched.
++    _jax_cache = os.environ.get("JAX_COMPILATION_CACHE_DIR") or os.path.join(
++        os.environ.get("XDG_CACHE_HOME", str(epath.Path("~/.cache").expanduser())), "jax")
++    jax.config.update("jax_compilation_cache_dir", _jax_cache)
++    logging.info(f"JAX compilation cache: {_jax_cache}")
+ 
+     rng = jax.random.key(config.seed)
+     train_rng, init_rng = jax.random.split(rng)
+@@ -416,8 +475,13 @@
+         overwrite=config.overwrite,
+         resume=config.resume,
+     )
+-    init_wandb(config, resuming=resuming, enabled=config.wandb_enabled)
+-
++    # multi-host: only process 0 owns the W&B run (the others would each start a duplicate). No-op on one node.
++    init_wandb(config, resuming=resuming, enabled=config.wandb_enabled and jax.process_index() == 0)
++
++    # T65: key the data stream to the step this link resumes from, so a resumed link does not replay the previous
++    # link's samples (checkpoints do not store the loader position).
++    os.environ["B1K_RESUME_STEP"] = str((checkpoint_manager.latest_step() or 0) if resuming else 0)
++    logging.info(f"data stream key: resume_step={os.environ['B1K_RESUME_STEP']}")
+     data_loader = _data_loader.create_b1k_data_loader(
+         config,
+         sharding=data_sharding,
+@@ -433,7 +497,10 @@
+         wandb.Image(np.concatenate([np.array(img[i]) for img in batch[0].images.values()], axis=1))
+         for i in range(min(5, len(next(iter(batch[0].images.values())))))
+     ]
+-    wandb.log({"camera_views": images_to_log}, step=0)
++    # Quartz workspace patch: only on a fresh run. On a resume the trainer is past step 0, and W&B
++    # silently DROPS a log at a step lower than the current one -- and offline resume reuses the run id.
++    if not resuming:
++        wandb.log({"camera_views": images_to_log}, step=0)
+ 
+     train_state, train_state_sharding = init_train_state(config, init_rng, mesh, resume=resuming)
+     jax.block_until_ready(train_state)
+@@ -450,6 +517,15 @@
+     )
+ 
+     start_step = int(train_state.step)
++    # Quartz workspace addition: record this link's runtime settings in the W&B config. The production switches
++    # (normalization, WSD schedule, sampler, staging...) live in B1K_* environment variables, not in the dataclass
++    # config, and the dataclass alone shows the stock LR schedule. One entry per link: its job id and start step.
++    # The full dataclass config is re-sent too: an offline run resumed with resume="must" holds only what this link
++    # sends, and its sync must not leave the run's config reduced to the link entry.
++    if wandb.run is not None:
++        wandb.config.update({**dataclasses.asdict(config), f"links/{os.environ.get('SLURM_JOB_ID', 'local')}": {
++            "start_step": start_step, **{k: v for k, v in sorted(os.environ.items()) if k.startswith("B1K_")}}},
++            allow_val_change=True)
+     pbar = tqdm.tqdm(
+         range(start_step, config.num_train_steps),
+         initial=start_step,
+@@ -458,7 +534,52 @@
+     )
+ 
+     infos = []
++    # Quartz workspace addition (opt-in: B1K_LOG_DATAWAIT=1): how long the loop blocks waiting for the next batch,
++    # per log interval. Near 0 = the loader is ahead of the GPUs; close to the step time = the GPUs are starved.
++    import time as _time
++    _dw, _dw_t0, _dw_n = 0.0, _time.perf_counter(), 0
++    # The LR the optimizer applies at a step, for W&B. Evaluated on the host CPU backend, never as an eager GPU op.
++    _lr_sched = _optimizer.wsd_from_env(config.lr_schedule) or config.lr_schedule.create()
++
++    def _lr_at(s):
++        try:
++            with jax.default_device(jax.devices("cpu")[0]):
++                return float(_lr_sched(s))
++        except Exception:  # noqa: BLE001 -- a logging value must never stop training
++            return float("nan")
+     for step in pbar:
++        # Quartz workspace addition (opt-in: B1K_LOG_MEM=1): an exact per-GPU memory breakdown, once, before the
++        # first step. The training-state split is measured from the actual on-device shards (weights, optimizer
++        # state, EMA copy); the compiled step's memory analysis gives the batch inputs (arguments beyond the state)
++        # and the temporary working memory (activations, gradients in flight, communication buffers).
++        if step == start_step and os.environ.get("B1K_LOG_MEM") == "1":
++            try:
++                def _dev0_bytes(tree):
++                    tot = 0
++                    for leaf in jax.tree_util.tree_leaves(tree):
++                        shards = getattr(leaf, "addressable_shards", None)
++                        if shards:
++                            tot += shards[0].data.nbytes
++                    return tot / 2**30
++                _w, _o = _dev0_bytes(train_state.params), _dev0_bytes(train_state.opt_state)
++                _e = _dev0_bytes(train_state.ema_params) if train_state.ema_params is not None else 0.0
++                _b = _dev0_bytes(batch)
++                logging.info(f"MEMBREAK state_per_gpu_GiB weights={_w:.3f} optimizer={_o:.3f} ema={_e:.3f} "
++                             f"batch_inputs={_b:.3f}")
++                # compile() rebuilds TrainState from abstract ArgInfo leaves, which the jaxtyping check rejects.
++                # B1K_MEMBREAK_COMPILE=0 skips this extra compile (its autotuning scratch may fragment the pool).
++                _ma = None
++                if os.environ.get("B1K_MEMBREAK_COMPILE", "1") == "1":
++                    with sharding.set_mesh(mesh), at.disable_typechecking():
++                        _ma = ptrain_step.lower(train_rng, train_state, batch).compile().memory_analysis()
++                if _ma is not None:
++                    logging.info(
++                        "MEMBREAK compiled_step_per_gpu_GiB "
++                        f"arguments={_ma.argument_size_in_bytes / 2**30:.3f} outputs={_ma.output_size_in_bytes / 2**30:.3f} "
++                        f"aliased={_ma.alias_size_in_bytes / 2**30:.3f} temporaries={_ma.temp_size_in_bytes / 2**30:.3f} "
++                        f"code={_ma.generated_code_size_in_bytes / 2**30:.3f}")
++            except Exception as _e_mem:  # noqa: BLE001 -- a diagnostic must never stop training
++                logging.warning(f"MEMBREAK failed: {type(_e_mem).__name__}: {_e_mem}")
+         with sharding.set_mesh(mesh):
+             train_state, info = ptrain_step(train_rng, train_state, batch)
+         infos.append(info)
+@@ -467,7 +588,33 @@
+             reduced_info = jax.device_get(jax.tree.map(jnp.mean, stacked_infos))
+             info_str = ", ".join(f"{k}={v:.4f}" for k, v in reduced_info.items())
+             pbar.write(f"Step {step}: {info_str}")
+-            wandb.log(reduced_info, step=step)
++            # Quartz workspace addition (opt-in: B1K_LOG_MEM=1): the REAL device memory in use, from JAX's allocator.
++            # With XLA_PYTHON_CLIENT_MEM_FRACTION the pool is reserved up front, so nvidia-smi always shows ~76 GiB
++            # whatever the model needs; peak_bytes_in_use is what the batch actually costs.
++            if os.environ.get("B1K_LOG_MEM") == "1":
++                _ms = [d.memory_stats() or {} for d in jax.local_devices()]
++                _pk = max(m.get("peak_bytes_in_use", 0) for m in _ms) / 2**30
++                _cur = max(m.get("bytes_in_use", 0) for m in _ms) / 2**30
++                _lim = max(m.get("bytes_limit", 0) for m in _ms) / 2**30
++                logging.info(f"MEM step={step} peak_in_use_GiB={_pk:.2f} in_use_GiB={_cur:.2f} limit_GiB={_lim:.2f}")
++            # Quartz workspace addition: throughput, LR, real memory and loader wait go to W&B as well as the text log.
++            _wall = _time.perf_counter() - _dw_t0
++            _extra = {"lr": _lr_at(step)}
++            if _dw_n and _wall > 0:
++                _extra.update(sec_per_step=_wall / _dw_n, samples_per_sec=config.batch_size * _dw_n / _wall,
++                              data_wait_frac=_dw / _wall)
++                # Model FLOPs Utilization (opt-in: B1K_TFLOP_PER_SAMPLE, the model's training FLOPs per sample,
++                # results/adopt/mfu-estimate.txt) against the H100 SXM dense BF16 peak of 989 TFLOP/s per GPU.
++                if os.environ.get("B1K_TFLOP_PER_SAMPLE"):
++                    _tf = _extra["samples_per_sec"] * float(os.environ["B1K_TFLOP_PER_SAMPLE"]) / jax.device_count()
++                    _extra.update(tflops_per_gpu=_tf, mfu=_tf / 989.0)
++                if os.environ.get("B1K_LOG_DATAWAIT") == "1":
++                    logging.info(f"DATAWAIT step={step} steps={_dw_n} wall_s_per_step={_wall/_dw_n:.3f} "
++                                 f"wait_s_per_step={_dw/_dw_n:.3f} wait_frac={_dw/_wall:.3f}")
++            if os.environ.get("B1K_LOG_MEM") == "1":
++                _extra["mem_peak_gib"] = _pk
++            _dw, _dw_t0, _dw_n = 0.0, _time.perf_counter(), 0
++            wandb.log({**reduced_info, **_extra}, step=step)
+             infos = []
+         if config.val_log_interval and step % config.val_log_interval == 0:
+             val_loss = compute_validation_loss(
+@@ -476,10 +623,124 @@
+             if val_loss is not None:
+                 wandb.log({"val_loss": val_loss}, step=step)
+                 logging.info("Validation loss at step %d: %.4f", step, val_loss)
++        _t_wait = _time.perf_counter()
+         batch = next(data_iter)
++        _dw += _time.perf_counter() - _t_wait
++        _dw_n += 1
++
++        # Quartz workspace addition (opt-in: B1K_EVAL_ACTION_ERROR=<n_batches>): mean absolute action error in
++        # RAW joint units. Training loss cannot compare normalisation conventions -- z-score and quantile scale the
++        # targets differently, so their losses sit on different axes (measured: 0.2515 vs 0.9386 from identical
++        # weights). Un-normalising prediction and target puts every run on the same physical axis.
++        # It runs HERE, just before the save, because the save below always fires on the final step regardless of
++        # save_interval, and a 12 GB async save OOMs a 64 GB host -- which would kill the process before any
++        # evaluation placed after the loop. Inert unless the variable is set.
++        # B1K_EVAL_AT_STEPS="600,1200,...": also grade at these intermediate steps (learning curves on the fixed set).
++        _eval_at = {int(x) for x in os.environ.get("B1K_EVAL_AT_STEPS", "").split(",") if x.strip()}
++        if (step == config.num_train_steps - 1 or step in _eval_at) and int(os.environ.get("B1K_EVAL_ACTION_ERROR", "0")):
++            import numpy as _np
++
++            _n_eval = int(os.environ["B1K_EVAL_ACTION_ERROR"])
++            _stats = config.data.create(config.assets_dirs, config.model).norm_stats["actions"]
++            _use_q = os.environ.get("B1K_QUANTILE_NORM", "0") == "1"
++            _mean, _std = _np.asarray(_stats.mean), _np.asarray(_stats.std)
++
++            # The loader pads actions from the robot's 23 real dimensions to the model's 32; the padding carries
++            # no statistics and no meaning, so the comparison uses the real dimensions only.
++            _real = len(_mean)
++
++            import openpi.transforms as _tf
++
++            def _unnorm(x):  # the serving path's own inverse, so every mode (z, q, B1K_NORM_ACTIONS=zstep) is covered
++                return _tf.Unnormalize({"actions": _stats}, use_quantiles=_use_q)({"actions": x})["actions"][..., :_real]
++
++            # B1K_EVAL_USE_EMA=1: grade the EMA weights -- what a saved checkpoint serves (checkpoints.py stores
++            # ema_params as the params). Default: the raw weights, as every E5 score so far.
++            _use_ema = os.environ.get("B1K_EVAL_USE_EMA") == "1" and train_state.ema_params is not None
++            _eval_model = nnx.merge(train_state.model_def, train_state.ema_params if _use_ema else train_state.params)
++            # On one host the sampler runs eagerly (as every E5 score so far). Across hosts eager ops would mix
++            # process-local noise with global arrays, so it is jit-compiled there (as the serving policy does).
++            _sample = (nnx_utils.module_jit(_eval_model.sample_actions) if jax.process_count() > 1
++                       else _eval_model.sample_actions)
++            _key = jax.random.key(0)
++            _errs = []
++            # B1K_EVAL_FIXED=1: grade every run on the SAME examples. Without it the eval batches are just the next
++            # batches of this run's own training stream, so two arms are scored on different data and their batch-
++            # to-batch spread is mixed into the comparison. With it, a fixed list of dataset indices (seeded by
++            # B1K_EVAL_SEED, identical for every arm on the same root) is read in the same order, so arm-to-arm
++            # differences are paired. At ~0.1% of an epoch per test run, the chance a fixed example was also a
++            # training example is ~0.1%, equal for every arm.
++            if os.environ.get("B1K_EVAL_FIXED") == "1":
++                import torch as _torch
++                _tdl = data_loader._data_loader
++                _ds = _tdl._data_loader.dataset
++                _rs = _np.random.default_rng(int(os.environ.get("B1K_EVAL_SEED", "20260925")))
++                _idx = _rs.choice(len(_ds), size=_n_eval * config.batch_size, replace=False).tolist()
++                # Several hosts: each process reads its own contiguous slice of every global batch, so the global
++                # batches hold exactly the same examples as on one host (predictions are gathered below).
++                _P, _p = jax.process_count(), jax.process_index()
++                _bl = config.batch_size // _P
++                _idx_local = [i for b in range(_n_eval)
++                              for i in _idx[b * config.batch_size + _p * _bl: b * config.batch_size + (_p + 1) * _bl]]
++
++                class _FixedOrder(_torch.utils.data.Sampler):
++                    def __iter__(self):
++                        return iter(_idx_local)
++
++                    def __len__(self):
++                        return len(_idx_local)
++
++                _eval_iter = iter(_data_loader.DataLoaderImpl(data_loader.data_config(), _data_loader.TorchDataLoader(
++                    _ds, local_batch_size=_bl, sharding=_tdl._sharding, sampler=_FixedOrder(),
++                    shuffle=False, num_batches=_n_eval, num_workers=min(8, config.num_workers), seed=0)))
++                logging.info(f"ACTION_ERROR fixed eval set: {len(_idx)} indices, first {_idx[:4]}")
++            else:
++                _eval_iter = data_iter
++            _by_step = []
++            for _ in range(_n_eval):
++                _obs, _act = next(_eval_iter)
++                _key, _sub = jax.random.split(_key)
++                _pred = _sample(_sub, _obs, num_steps=10)
++                if jax.process_count() > 1:  # global arrays span hosts: gather the whole batch on every process
++                    from jax.experimental import multihost_utils
++                    _pred = multihost_utils.process_allgather(_pred, tiled=True)
++                    _act = multihost_utils.process_allgather(_act, tiled=True)
++                _pred, _tgt = _np.asarray(_pred), _np.asarray(_act)
++                _ae = _np.abs(_unnorm(_pred) - _unnorm(_tgt))            # (B, H, real)
++                _errs.append(_ae.mean())
++                _by_step.append(_ae.mean(axis=(0, 2)))                   # error per horizon step
++            logging.info(
++                f"ACTION_ERROR step={step} ema={int(_use_ema)} quantile={int(_use_q)} norm_state={os.environ.get('B1K_NORM_STATE', '-')} norm_actions={os.environ.get('B1K_NORM_ACTIONS', '-')} batches={_n_eval} "
++                f"MAE_raw_units={float(_np.mean(_errs)):.6f} std={float(_np.std(_errs)):.6f} "
++                f"per_batch={','.join(f'{e:.6f}' for e in _errs)}"
++            )
++            _bs = _np.mean(_by_step, axis=0)
++            logging.info(f"ACTION_ERROR_BY_STEP step={step} first8={_bs[:8].mean():.6f} steps8_15={_bs[8:16].mean():.6f} "
++                         f"last16={_bs[16:].mean():.6f} by_step={','.join(f'{e:.6f}' for e in _bs)}")
++
+ 
+         if (step % config.save_interval == 0 and step > start_step) or step == config.num_train_steps - 1:
+             _checkpoints.save_state(checkpoint_manager, train_state, data_loader, step)
++            # Quartz workspace addition (opt-in: B1K_HANDOFF_MARKER=<path>). The queued successor job, if it is
++            # given nodes while this job is still running, writes that file and waits for this job to exit. Stop
++            # here -- right after a save, never mid-interval -- so the successor resumes from exactly this step and
++            # nothing is recomputed. On several hosts every process must reach the same decision, or the ones that
++            # carry on hang in the next collective, so process 0's view of the file is what counts. The save is
++            # asynchronous and must be made durable before exiting. docs/job-chaining.md section 8.
++            _marker = os.environ.get("B1K_HANDOFF_MARKER")
++            if _marker and step < config.num_train_steps - 1:
++                _requested = os.path.exists(_marker)
++                if jax.process_count() > 1:
++                    from jax.experimental import multihost_utils
++                    _requested = bool(multihost_utils.broadcast_one_to_all(np.array(_requested)))
++                if _requested:
++                    checkpoint_manager.wait_until_finished()
++                    try:
++                        _by = open(_marker).read().strip()
++                    except OSError:
++                        _by = "?"
++                    logging.info("handoff requested by job %s: checkpoint %d is complete, exiting for the successor", _by, step)
++                    break
+ 
+     logging.info("Waiting for checkpoint manager to finish")
+     checkpoint_manager.wait_until_finished()
+diff --git a/src/openpi/configs/robots/b1k.py b/src/openpi/configs/robots/b1k.py
+--- a/src/openpi/configs/robots/b1k.py
++++ b/src/openpi/configs/robots/b1k.py
+@@ -3,25 +3,28 @@
+ 
+ # R1Pro Robot Configuration
+ # Dual-arm mobile manipulator with base, torso, and multiple camera views
++# Quartz workspace change: `name` and `obs_key` are used only at serving time (training reads `dataset_key`), and
++# BEHAVIOR-1K v3.9.3's evaluator names the robot `robot_r1` (OmniGibson/omnigibson/eval/r1pro.yaml), so its
++# observation keys are `robot_r1::proprio` and `robot_r1::robot_r1:<link>:Camera:0::rgb` (was `robot`).
+ R1Pro = RobotConfig(
+-    name="robot",
++    name="robot_r1",
+     robot_type="R1Pro",
+     observations={
+         "image_0": ObservationConfig(
+             name="head",
+-            obs_key="robot::robot:zed_link:Camera:0::rgb",
++            obs_key="robot_r1::robot_r1:zed_link:Camera:0::rgb",
+             dataset_key="observation.rgb.zed_link_camera_0",
+             resolution=[240, 240]
+         ),
+         "image_1": ObservationConfig(
+             name="left_wrist",
+-            obs_key="robot::robot:left_realsense_link:Camera:0::rgb",
++            obs_key="robot_r1::robot_r1:left_realsense_link:Camera:0::rgb",
+             dataset_key="observation.rgb.left_realsense_link_camera_0",
+             resolution=[240, 240]
+         ),
+         "image_2": ObservationConfig(
+             name="right_wrist",
+-            obs_key="robot::robot:right_realsense_link:Camera:0::rgb",
++            obs_key="robot_r1::robot_r1:right_realsense_link:Camera:0::rgb",
+             dataset_key="observation.rgb.right_realsense_link_camera_0",
+             resolution=[240, 240]
+         ),
+diff --git a/src/openpi/configs/tasks/b1k.py b/src/openpi/configs/tasks/b1k.py
+--- a/src/openpi/configs/tasks/b1k.py
++++ b/src/openpi/configs/tasks/b1k.py
+@@ -1,9 +1,117 @@
++"""B1K task prompts for all 100 tasks of the 2026 challenge.
++
++GENERATED by scripts/adopt/gen_task_registry.py --variant short -- do not edit by hand.
++
++Upstream shipped ONE task, so serving any other raised KeyError. These strings must stay byte-identical to the
++prompt seen during training: `prompt_from_task=True` reads meta/tasks.parquet, which holds the SHORT snake_case
++names. Variant "short" is generated accordingly.
++"""
++
+ from . import TASK_REGISTRY
+ 
+-# i3l task prompts
+ TASKS = {
+-    "turning_on_radio": "Turn on the radio receiver that's on the table in the living room.",
++    'turning_on_radio': 'turning_on_radio',
++    'picking_up_trash': 'picking_up_trash',
++    'putting_away_Halloween_decorations': 'putting_away_Halloween_decorations',
++    'cleaning_up_plates_and_food': 'cleaning_up_plates_and_food',
++    'can_meat': 'can_meat',
++    'setting_mousetraps': 'setting_mousetraps',
++    'hiding_Easter_eggs': 'hiding_Easter_eggs',
++    'picking_up_toys': 'picking_up_toys',
++    'rearranging_kitchen_furniture': 'rearranging_kitchen_furniture',
++    'putting_up_Christmas_decorations_inside': 'putting_up_Christmas_decorations_inside',
++    'set_up_a_coffee_station_in_your_kitchen': 'set_up_a_coffee_station_in_your_kitchen',
++    'putting_dishes_away_after_cleaning': 'putting_dishes_away_after_cleaning',
++    'preparing_lunch_box': 'preparing_lunch_box',
++    'loading_the_car': 'loading_the_car',
++    'carrying_in_groceries': 'carrying_in_groceries',
++    'bringing_in_wood': 'bringing_in_wood',
++    'moving_boxes_to_storage': 'moving_boxes_to_storage',
++    'bringing_water': 'bringing_water',
++    'tidying_bedroom': 'tidying_bedroom',
++    'outfit_a_basic_toolbox': 'outfit_a_basic_toolbox',
++    'sorting_vegetables': 'sorting_vegetables',
++    'collecting_childrens_toys': 'collecting_childrens_toys',
++    'putting_shoes_on_rack': 'putting_shoes_on_rack',
++    'boxing_books_up_for_storage': 'boxing_books_up_for_storage',
++    'storing_food': 'storing_food',
++    'clearing_food_from_table_into_fridge': 'clearing_food_from_table_into_fridge',
++    'assembling_gift_baskets': 'assembling_gift_baskets',
++    'sorting_household_items': 'sorting_household_items',
++    'getting_organized_for_work': 'getting_organized_for_work',
++    'clean_up_your_desk': 'clean_up_your_desk',
++    'setting_the_fire': 'setting_the_fire',
++    'clean_boxing_gloves': 'clean_boxing_gloves',
++    'wash_a_baseball_cap': 'wash_a_baseball_cap',
++    'wash_dog_toys': 'wash_dog_toys',
++    'hanging_pictures': 'hanging_pictures',
++    'attach_a_camera_to_a_tripod': 'attach_a_camera_to_a_tripod',
++    'clean_a_patio': 'clean_a_patio',
++    'clean_a_trumpet': 'clean_a_trumpet',
++    'spraying_for_bugs': 'spraying_for_bugs',
++    'spraying_fruit_trees': 'spraying_fruit_trees',
++    'make_microwave_popcorn': 'make_microwave_popcorn',
++    'cook_cabbage': 'cook_cabbage',
++    'chop_an_onion': 'chop_an_onion',
++    'slicing_vegetables': 'slicing_vegetables',
++    'chopping_wood': 'chopping_wood',
++    'cook_hot_dogs': 'cook_hot_dogs',
++    'cook_bacon': 'cook_bacon',
++    'freeze_pies': 'freeze_pies',
++    'canning_food': 'canning_food',
++    'make_pizza': 'make_pizza',
++    'freeze_fruit': 'freeze_fruit',
++    'cook_a_brisket': 'cook_a_brisket',
++    'sorting_bottles_cans_and_paper': 'sorting_bottles_cans_and_paper',
++    'tidying_living_room': 'tidying_living_room',
++    'putting_away_toys': 'putting_away_toys',
++    're_shelving_library_books': 're_shelving_library_books',
++    'make_rose_centerpieces': 'make_rose_centerpieces',
++    'sweeping_garage': 'sweeping_garage',
++    'stacking_wood': 'stacking_wood',
++    'organizing_art_supplies': 'organizing_art_supplies',
++    'scrubbing_bathroom_floor': 'scrubbing_bathroom_floor',
++    'bringing_paper_to_recycling': 'bringing_paper_to_recycling',
++    'halve_an_egg': 'halve_an_egg',
++    'installing_smoke_detectors': 'installing_smoke_detectors',
++    'setting_the_table': 'setting_the_table',
++    'unloading_the_car': 'unloading_the_car',
++    'turning_out_all_lights_before_sleep': 'turning_out_all_lights_before_sleep',
++    'boxing_food_after_dinner': 'boxing_food_after_dinner',
++    'cleaning_up_branches_and_twigs': 'cleaning_up_branches_and_twigs',
++    'vacuuming_floors': 'vacuuming_floors',
++    'thawing_frozen_food': 'thawing_frozen_food',
++    'clean_your_rusty_garden_tools': 'clean_your_rusty_garden_tools',
++    'cook_a_frozen_pie': 'cook_a_frozen_pie',
++    'organizing_school_stuff': 'organizing_school_stuff',
++    'carrying_out_garden_furniture': 'carrying_out_garden_furniture',
++    'put_together_a_basic_pruning_kit': 'put_together_a_basic_pruning_kit',
++    'dispose_of_glass': 'dispose_of_glass',
++    'installing_a_modem': 'installing_a_modem',
++    'make_cabinet_doors': 'make_cabinet_doors',
++    'polishing_shoes': 'polishing_shoes',
++    'clean_up_broken_glass': 'clean_up_broken_glass',
++    'packing_meal_for_delivery': 'packing_meal_for_delivery',
++    'store_batteries': 'store_batteries',
++    'store_honey': 'store_honey',
++    'tidying_bathroom': 'tidying_bathroom',
++    'putting_dirty_dishes_in_sink': 'putting_dirty_dishes_in_sink',
++    'make_gift_bags_for_baby_showers': 'make_gift_bags_for_baby_showers',
++    'collecting_aluminum_cans': 'collecting_aluminum_cans',
++    'rearrange_your_room': 'rearrange_your_room',
++    'installing_a_fax_machine': 'installing_a_fax_machine',
++    'composting_waste': 'composting_waste',
++    'store_produce': 'store_produce',
++    'installing_a_scanner': 'installing_a_scanner',
++    'clean_a_keyboard': 'clean_a_keyboard',
++    'dispose_of_batteries': 'dispose_of_batteries',
++    'cook_brussels_sprouts': 'cook_brussels_sprouts',
++    'cook_broccolini': 'cook_broccolini',
++    'setup_a_bar_for_a_cocktail_party': 'setup_a_bar_for_a_cocktail_party',
++    'laying_tile_floors': 'laying_tile_floors',
++    'sorting_books_on_shelf': 'sorting_books_on_shelf',
+ }
+ 
+-# Register in global registry
++assert len(TASKS) == 100, f"expected 100 tasks, got {len(TASKS)}"
++
+ TASK_REGISTRY["b1k"] = TASKS
+diff --git a/src/openpi/configs/tasks/b1k_task_ids.json b/src/openpi/configs/tasks/b1k_task_ids.json
+new file mode 100644
+--- /dev/null
++++ b/src/openpi/configs/tasks/b1k_task_ids.json
+@@ -0,0 +1,102 @@
++{
++"0": "turning_on_radio",
++"1": "picking_up_trash",
++"2": "putting_away_Halloween_decorations",
++"3": "cleaning_up_plates_and_food",
++"4": "can_meat",
++"5": "setting_mousetraps",
++"6": "hiding_Easter_eggs",
++"7": "picking_up_toys",
++"8": "rearranging_kitchen_furniture",
++"9": "putting_up_Christmas_decorations_inside",
++"10": "set_up_a_coffee_station_in_your_kitchen",
++"11": "putting_dishes_away_after_cleaning",
++"12": "preparing_lunch_box",
++"13": "loading_the_car",
++"14": "carrying_in_groceries",
++"15": "bringing_in_wood",
++"16": "moving_boxes_to_storage",
++"17": "bringing_water",
++"18": "tidying_bedroom",
++"19": "outfit_a_basic_toolbox",
++"20": "sorting_vegetables",
++"21": "collecting_childrens_toys",
++"22": "putting_shoes_on_rack",
++"23": "boxing_books_up_for_storage",
++"24": "storing_food",
++"25": "clearing_food_from_table_into_fridge",
++"26": "assembling_gift_baskets",
++"27": "sorting_household_items",
++"28": "getting_organized_for_work",
++"29": "clean_up_your_desk",
++"30": "setting_the_fire",
++"31": "clean_boxing_gloves",
++"32": "wash_a_baseball_cap",
++"33": "wash_dog_toys",
++"34": "hanging_pictures",
++"35": "attach_a_camera_to_a_tripod",
++"36": "clean_a_patio",
++"37": "clean_a_trumpet",
++"38": "spraying_for_bugs",
++"39": "spraying_fruit_trees",
++"40": "make_microwave_popcorn",
++"41": "cook_cabbage",
++"42": "chop_an_onion",
++"43": "slicing_vegetables",
++"44": "chopping_wood",
++"45": "cook_hot_dogs",
++"46": "cook_bacon",
++"47": "freeze_pies",
++"48": "canning_food",
++"49": "make_pizza",
++"50": "freeze_fruit",
++"51": "cook_a_brisket",
++"52": "sorting_bottles_cans_and_paper",
++"53": "tidying_living_room",
++"54": "putting_away_toys",
++"55": "re_shelving_library_books",
++"56": "make_rose_centerpieces",
++"57": "sweeping_garage",
++"58": "stacking_wood",
++"59": "organizing_art_supplies",
++"60": "scrubbing_bathroom_floor",
++"61": "bringing_paper_to_recycling",
++"62": "halve_an_egg",
++"63": "installing_smoke_detectors",
++"64": "setting_the_table",
++"65": "unloading_the_car",
++"66": "turning_out_all_lights_before_sleep",
++"67": "boxing_food_after_dinner",
++"68": "cleaning_up_branches_and_twigs",
++"69": "vacuuming_floors",
++"70": "thawing_frozen_food",
++"71": "clean_your_rusty_garden_tools",
++"72": "cook_a_frozen_pie",
++"73": "organizing_school_stuff",
++"74": "carrying_out_garden_furniture",
++"75": "put_together_a_basic_pruning_kit",
++"76": "dispose_of_glass",
++"77": "installing_a_modem",
++"78": "make_cabinet_doors",
++"79": "polishing_shoes",
++"80": "clean_up_broken_glass",
++"81": "packing_meal_for_delivery",
++"82": "store_batteries",
++"83": "store_honey",
++"84": "tidying_bathroom",
++"85": "putting_dirty_dishes_in_sink",
++"86": "make_gift_bags_for_baby_showers",
++"87": "collecting_aluminum_cans",
++"88": "rearrange_your_room",
++"89": "installing_a_fax_machine",
++"90": "composting_waste",
++"91": "store_produce",
++"92": "installing_a_scanner",
++"93": "clean_a_keyboard",
++"94": "dispose_of_batteries",
++"95": "cook_brussels_sprouts",
++"96": "cook_broccolini",
++"97": "setup_a_bar_for_a_cocktail_party",
++"98": "laying_tile_floors",
++"99": "sorting_books_on_shelf"
++}
+\ No newline at end of file
+diff --git a/src/openpi/models/gemma.py b/src/openpi/models/gemma.py
+--- a/src/openpi/models/gemma.py
++++ b/src/openpi/models/gemma.py
+@@ -31,6 +31,8 @@
+ 
+ import einops
+ import flax.linen as nn
++import os
++
+ import jax
+ import jax.numpy as jnp
+ 
+@@ -356,11 +358,23 @@
+             embed_dim=self.configs[0].width,  # embedder for first expert only
+             name="embedder",
+         )
++        # Quartz workspace patch: make the rematerialisation policy selectable instead of hard-coded.
++        # Upstream always uses `nothing_saveable`, i.e. every activation inside a block is recomputed in the
++        # backward pass. That is the right default when memory is the binding constraint; ours is not -- a
++        # batch-128 step uses 31.3 GiB of 79.6 (docs/parallelism-decision-questions.md), so we are paying an
++        # extra forward pass to save memory we are not short of. B1K_REMAT_POLICY selects:
++        #   nothing_saveable                  (default, upstream behaviour: recompute everything)
++        #   dots_with_no_batch_dims_saveable  (keep matmul outputs, recompute the cheap ops)
++        #   everything_saveable               (recompute nothing -- fastest, most memory)
++        _policy_name = os.environ.get("B1K_REMAT_POLICY", "nothing_saveable")
++        _policy = getattr(jax.checkpoint_policies, _policy_name, None)
++        if _policy is None:
++            raise ValueError(f"B1K_REMAT_POLICY={_policy_name!r} is not a jax.checkpoint_policies attribute")
+         block_cls = nn.remat(
+             Block,
+             prevent_cse=False,
+             static_argnums=(5,),  # 0=self, 6=deterministic
+-            policy=jax.checkpoint_policies.nothing_saveable,
++            policy=_policy,
+         )
+         self.layers = nn.scan(
+             block_cls,
+diff --git a/src/openpi/models/model.py b/src/openpi/models/model.py
+--- a/src/openpi/models/model.py
++++ b/src/openpi/models/model.py
+@@ -106,6 +106,11 @@
+     # Token loss mask (for FAST autoregressive model).
+     token_loss_mask: at.Bool[ArrayT, "*b l"] | None = None
+ 
++    # Quartz workspace addition: temporal stage index, used ONLY as a target for the auxiliary stage head
++    # (opt-in, B1K_STAGE_AUX=1). Nothing in embed_prefix/embed_suffix reads it, so it never reaches the model as
++    # an input -- see docs/architecture-decision.md.
++    stage: at.Int[ArrayT, "*b"] | None = None
++
+     @classmethod
+     def from_dict(cls, data: at.PyTree[ArrayT]) -> "Observation[ArrayT]":
+         """This method defines the mapping between unstructured data (i.e., nested dict) to the structured Observation format."""
+@@ -126,6 +131,7 @@
+             tokenized_prompt_mask=data.get("tokenized_prompt_mask"),
+             token_ar_mask=data.get("token_ar_mask"),
+             token_loss_mask=data.get("token_loss_mask"),
++            stage=data.get("stage"),
+         )
+ 
+     def to_dict(self) -> at.PyTree[ArrayT]:
+@@ -205,6 +211,7 @@
+         tokenized_prompt_mask=observation.tokenized_prompt_mask,
+         token_ar_mask=observation.token_ar_mask,
+         token_loss_mask=observation.token_loss_mask,
++        stage=observation.stage,
+     )
+ 
+ 
+diff --git a/src/openpi/models/pi0.py b/src/openpi/models/pi0.py
+--- a/src/openpi/models/pi0.py
++++ b/src/openpi/models/pi0.py
+@@ -1,4 +1,6 @@
+ import logging
++
++import os
+ 
+ import einops
+ import flax.nnx as nnx
+@@ -61,6 +63,50 @@
+         precision=jax.lax.Precision.HIGHEST,
+     )
+     return jnp.concatenate([jnp.sin(sinusoid_input), jnp.cos(sinusoid_input)], axis=-1)
++
++
++# Quartz workspace addition (opt-in: B1K_CORRELATED_NOISE=1 with B1K_NOISE_COV=<npz from
++# scripts/adopt/compute_noise_cov.py>): the 2025 winner's correlated flow-matching noise (arXiv 2512.06951 §5.2-5.4).
++# Instead of isotropic N(0, I), draw eps = L z with L = chol(beta * Sigma + (1 - beta) I), Sigma the empirical
++# covariance of normalised action chunks, so the noise already carries the joint-to-joint and step-to-step structure
++# of real actions. It is used at EVERY draw -- both training loss paths and sample_actions -- because inference must
++# start from the same distribution the velocity field was trained against. The authors report no ablation
++# (§9.3, "did not have the budget"); docs/external-review-response.md measures it. Default off == stock, bit for bit.
++_NOISE_L = None
++
++
++def _noise_chol():
++    global _NOISE_L
++    # Cache the factor as a NUMPY array and convert per call. Caching a jnp array fails: the first call happens
++    # while the training step is being traced, the cached value is then a tracer, and the next un-jitted call
++    # (sample_actions in the end-of-run evaluation) raises UnexpectedTracerError (E5, C-s1/C-s2, 26 Sep).
++    if _NOISE_L is None:
++        import numpy as np
++        _NOISE_L = np.asarray(np.load(os.environ["B1K_NOISE_COV"])["L"], dtype=np.float32)
++    return jnp.asarray(_NOISE_L)
++
++
++def _draw_noise(rng: at.KeyArrayLike, shape) -> at.Array:
++    """Flow-matching noise of `shape` (..., horizon, action_dim): isotropic, or correlated when the switch is on."""
++    z = jax.random.normal(rng, shape)
++    if os.environ.get("B1K_CORRELATED_NOISE") != "1":
++        return z
++    L = _noise_chol()
++    flat = z.reshape(*shape[:-2], shape[-2] * shape[-1])
++    if flat.shape[-1] != L.shape[0]:
++        raise ValueError(f"B1K_NOISE_COV factor is {L.shape[0]}-D but the model draws {flat.shape[-1]}-D noise")
++    return (flat @ L.T).reshape(shape)          # eps = L z, written for row-vector batches
++
++
++_STAGE_CLASSES = 15        # the largest N assigned by scripts/adopt/compute_stage_table.py
++_STAGE_LOSS_WEIGHT = 0.1   # the weight the 2025 winner used for their stage head
++
++
++def _stage_div(action_horizon: int) -> int:
++    """The per-step loss [b, ah] is AVERAGED over ah by the trainer, so a term broadcast onto every step already
++    counts once. Dividing it by ah as well (the original code) made the stage weight 0.1/32 = 0.003, not the winner's
++    0.1 (found 27 Sep, T64). B1K_STAGE_LOSS_FIX=1 applies the intended 0.1; unset keeps the tested legacy weight."""
++    return 1 if os.environ.get("B1K_STAGE_LOSS_FIX") == "1" else action_horizon
+ 
+ 
+ class Pi0(_model.BaseModel):
+@@ -84,11 +130,22 @@
+                 variant="So400m/14",
+                 pool_type="none",
+                 scan=True,
++                # same switch as the Gemma stack above -- see gemma.py; default keeps upstream behaviour
++                remat_policy=os.environ.get("B1K_REMAT_POLICY", "nothing_saveable"),
+                 dtype_mm=config.dtype,
+             )
+         )
+         img.lazy_init(next(iter(config.fake_obs().images.values())), train=False, rngs=rngs)
+         self.PaliGemma = nnx.Dict(llm=llm, img=img)
++        # Quartz workspace addition (opt-in: B1K_STAGE_AUX=1): a linear head predicting the temporal stage of
++        # the episode from the VLM's last prefix token. Auxiliary target only -- the prediction is never fed back,
++        # so inference is unchanged. Created only when enabled, which keeps the default parameter tree identical
++        # and therefore keeps checkpoints interchangeable. See docs/architecture-decision.md.
++        self.stage_head = (
++            nnx.Linear(paligemma_config.width, _STAGE_CLASSES, rngs=rngs)
++            if os.environ.get("B1K_STAGE_AUX") == "1"
++            else None
++        )
+         self.action_in_proj = nnx.Linear(config.action_dim, action_expert_config.width, rngs=rngs)
+         if config.pi05:
+             self.time_mlp_in = nnx.Linear(action_expert_config.width, action_expert_config.width, rngs=rngs)
+@@ -98,6 +155,12 @@
+             self.action_time_mlp_in = nnx.Linear(2 * action_expert_config.width, action_expert_config.width, rngs=rngs)
+             self.action_time_mlp_out = nnx.Linear(action_expert_config.width, action_expert_config.width, rngs=rngs)
+         self.action_out_proj = nnx.Linear(action_expert_config.width, config.action_dim, rngs=rngs)
++
++        # --- Quartz workspace addition: multi-sample flow matching, ported from the 2025 winning solution.
++        # Default 1 == the stock single-sample loss, bit-for-bit. Set B1K_NUM_FLOW_SAMPLES to enable.
++        # The env var (rather than a CLI flag) is the established pattern here because `base_config` is
++        # tyro.conf.Suppress and cannot be overridden from the command line -- see docs/official-docs-crosscheck.md.
++        self.num_flow_samples = int(os.environ.get("B1K_NUM_FLOW_SAMPLES", "1"))
+ 
+         # This attribute gets automatically set by model.train() and model.eval().
+         self.deterministic = True
+@@ -189,11 +252,14 @@
+     def compute_loss(
+         self, rng: at.KeyArrayLike, observation: _model.Observation, actions: _model.Actions, *, train: bool = False
+     ) -> at.Float[at.Array, "*b ah"]:
++        if self.num_flow_samples > 1:
++            return self._compute_loss_multi_sample(rng, observation, actions, train=train)
++
+         preprocess_rng, noise_rng, time_rng = jax.random.split(rng, 3)
+         observation = _model.preprocess_observation(preprocess_rng, observation, train=train)
+ 
+         batch_shape = actions.shape[:-2]
+-        noise = jax.random.normal(noise_rng, actions.shape)
++        noise = _draw_noise(noise_rng, actions.shape)
+         time = jax.random.beta(time_rng, 1.5, 1, batch_shape) * 0.999 + 0.001
+         time_expanded = time[..., None, None]
+         x_t = time_expanded * noise + (1 - time_expanded) * actions
+@@ -211,7 +277,92 @@
+         )
+         v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])
+ 
+-        return jnp.mean(jnp.square(v_t - u_t), axis=-1)
++        loss = jnp.mean(jnp.square(v_t - u_t), axis=-1)
++
++        # Auxiliary stage loss (opt-in). Cross-entropy on the last prefix token, weight 0.1 -- the weight the 2025
++        # winner used. Spread over the action-horizon axis so the returned shape is unchanged for every caller.
++        if self.stage_head is not None and observation.stage is not None:
++            logits = self.stage_head(prefix_out[:, -1])
++            log_p = jax.nn.log_softmax(logits, axis=-1)
++            stage_ce = -jnp.take_along_axis(log_p, observation.stage[:, None].astype(jnp.int32), axis=-1)[:, 0]
++            loss = loss + _STAGE_LOSS_WEIGHT * stage_ce[:, None] / _stage_div(self.action_horizon)
++
++        return loss
++
++    def _compute_loss_multi_sample(
++        self, rng: at.KeyArrayLike, observation: _model.Observation, actions: _model.Actions, *, train: bool = False
++    ) -> at.Float[at.Array, "*b ah"]:
++        """Average the flow-matching loss over N independent noise/time draws that SHARE one prefix forward pass.
++
++        WHY THIS IS THE RIGHT LEVER FOR US. Our π0.5 training is input-bound, not compute-bound: measured 17.8
++        samples/s from the loader against ~78 samples/s the GPUs can consume (phase-3, T9). The expensive part of a
++        step is the prefix -- 3 images through SigLIP plus the VLM -- and that is exactly the part that depends on
++        the sample we had to read from disk. The action expert is small by comparison.
++
++        So: embed the prefix ONCE, cache its KV, then push N independent (noise, time) draws through the action
++        expert against that cache. Each loaded sample yields N flow-matching targets instead of 1, which buys
++        gradient signal per BYTE READ -- the quantity we are actually short of. It does not make the loader faster;
++        it makes each loaded sample worth more, which is the same thing for wall-clock-to-convergence.
++
++        Ported from the 2025 winner (`num_flow_samples=15` in their training config). Implemented with vmap over
++        RNG keys, with the KV cache CLOSED OVER rather than tiled: tiling would materialise N copies of the prefix
++        keys/values (~120 MB per batch element for our prefix length) and blow up memory, whereas a closed-over
++        constant is broadcast.
++        """
++        preprocess_rng, flow_rng = jax.random.split(rng, 2)
++        observation = _model.preprocess_observation(preprocess_rng, observation, train=train)
++
++        batch_shape = actions.shape[:-2]
++        batch_size = actions.shape[0]
++
++        # 1. prefix once -> KV cache. Gradients still flow into the prefix: the cache is a traced array, not a stop.
++        prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)
++        prefix_attn_mask = make_attn_mask(prefix_mask, prefix_ar_mask)
++        prefix_positions = jnp.cumsum(prefix_mask, axis=1) - 1
++        (prefix_out, _), kv_cache = self.PaliGemma.llm(
++            [prefix_tokens, None], mask=prefix_attn_mask, positions=prefix_positions
++        )
++
++        def one_flow_sample(sample_rng):
++            noise_rng, time_rng = jax.random.split(sample_rng, 2)
++            noise = _draw_noise(noise_rng, actions.shape)
++            time = jax.random.beta(time_rng, 1.5, 1, batch_shape) * 0.999 + 0.001
++            time_expanded = time[..., None, None]
++            x_t = time_expanded * noise + (1 - time_expanded) * actions
++            u_t = noise - actions
++
++            suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(observation, x_t, time)
++            # suffix queries attend to the whole prefix plus causally within the suffix -- identical construction to
++            # sample_actions, so the attention pattern a sample sees in training matches the one it sees at eval.
++            suffix_attn_mask = make_attn_mask(suffix_mask, suffix_ar_mask)
++            pre_attn_mask = einops.repeat(prefix_mask, "b p -> b s p", s=suffix_tokens.shape[1])
++            full_attn_mask = jnp.concatenate([pre_attn_mask, suffix_attn_mask], axis=-1)
++            positions = jnp.sum(prefix_mask, axis=-1)[:, None] + jnp.cumsum(suffix_mask, axis=-1) - 1
++            (prefix_out, suffix_out), _ = self.PaliGemma.llm(
++                [None, suffix_tokens],
++                mask=full_attn_mask,
++                positions=positions,
++                kv_cache=kv_cache,
++                adarms_cond=[None, adarms_cond],
++            )
++            assert prefix_out is None
++            v_t = self.action_out_proj(suffix_out[:, -self.action_horizon :])
++            return jnp.mean(jnp.square(v_t - u_t), axis=-1)
++
++        flow_rngs = jax.random.split(flow_rng, self.num_flow_samples)
++        with at.disable_typechecking():                       # jaxtyping cannot see through vmap's traced batch axis
++            per_sample = jax.vmap(one_flow_sample)(flow_rngs)  # (N, *b, ah)
++        loss = jnp.mean(per_sample, axis=0)
++        # The stage-head loss, exactly as in the single-sample path. Without this, B1K_NUM_FLOW_SAMPLES>1 silently
++        # dropped the auxiliary loss -- the head got no gradient and the feature was off while its switch said on
++        # (found 25 Sep, the T46 class). The prefix is not attended to by the suffix in the other direction, so this
++        # prefix-only pass gives the same prefix_out as the joint pass does.
++        if self.stage_head is not None and observation.stage is not None:
++            logits = self.stage_head(prefix_out[:, -1])
++            log_p = jax.nn.log_softmax(logits, axis=-1)
++            stage_ce = -jnp.take_along_axis(log_p, observation.stage[:, None].astype(jnp.int32), axis=-1)[:, 0]
++            loss = loss + _STAGE_LOSS_WEIGHT * stage_ce[:, None] / _stage_div(self.action_horizon)
++        return loss
+ 
+     @override
+     def sample_actions(
+@@ -228,7 +379,7 @@
+         dt = -1.0 / num_steps
+         batch_size = observation.state.shape[0]
+         if noise is None:
+-            noise = jax.random.normal(rng, (batch_size, self.action_horizon, self.action_dim))
++            noise = _draw_noise(rng, (batch_size, self.action_horizon, self.action_dim))
+ 
+         # first fill KV cache with a forward pass of the prefix
+         prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)
+diff --git a/src/openpi/policies/b1k_policy.py b/src/openpi/policies/b1k_policy.py
+--- a/src/openpi/policies/b1k_policy.py
++++ b/src/openpi/policies/b1k_policy.py
+@@ -1,3 +1,5 @@
++import os
++import json
+ import dataclasses
+ 
+ import einops
+@@ -99,6 +101,15 @@
+         if "prompt" in data:
+             inputs["prompt"] = data["prompt"]
+ 
++        # Quartz workspace addition (opt-in: B1K_STAGE_AUX=1): the temporal stage label for the auxiliary head.
++        # stage = floor(frame / (episode_length / N)), N per task from scripts/adopt/compute_stage_table.py.
++        # It is a TARGET only -- nothing downstream feeds it to the model -- and unlike a gripper-state label it
++        # cannot be read off the observation, which is the point: the same scene looks identical early and late in
++        # a task. See docs/architecture-decision.md.
++        if _stage_table() is not None and "frame_index" in data and "episode_index" in data:
++            inputs["stage"] = _stage_label(int(data["frame_index"]), int(data["episode_index"]),
++                                           int(data.get("task_index", 0)))
++
+         return inputs
+ 
+ 
+@@ -110,3 +121,33 @@
+     def __call__(self, data: dict) -> dict:
+         # Only return the first 23 dims.
+         return {"actions": np.asarray(data["actions"][:, : self.action_dim])}
++
++
++# --- temporal stage labels (opt-in, B1K_STAGE_AUX=1) ---------------------------------------------------------
++MAX_STAGES = 15  # the largest N the table can assign; the head has this many classes
++
++_STAGE_TABLE = None
++_STAGE_TABLE_LOADED = False
++
++
++def _stage_table():
++    """Load the stage table once per process (DataLoader workers are spawned, so each loads its own copy)."""
++    global _STAGE_TABLE, _STAGE_TABLE_LOADED
++    if not _STAGE_TABLE_LOADED:
++        _STAGE_TABLE_LOADED = True
++        path = os.environ.get("B1K_STAGE_TABLE")
++        if os.environ.get("B1K_STAGE_AUX") == "1" and path and os.path.exists(path):
++            with open(path) as f:
++                raw = json.load(f)
++            _STAGE_TABLE = ({int(k): v for k, v in raw["n_stages"].items()},
++                            {int(k): v for k, v in raw["length"].items()})
++    return _STAGE_TABLE
++
++
++def _stage_label(frame_index: int, episode_index: int, task_index: int) -> int:
++    n_stages_by_task, length_by_episode = _stage_table()
++    n = n_stages_by_task.get(task_index, 5)
++    length = length_by_episode.get(episode_index, 0)
++    if length <= 0:
++        return 0
++    return min(int(frame_index // max(length / n, 1)), n - 1)
+diff --git a/src/openpi/serving/websocket_b1k_server.py b/src/openpi/serving/websocket_b1k_server.py
+--- a/src/openpi/serving/websocket_b1k_server.py
++++ b/src/openpi/serving/websocket_b1k_server.py
+@@ -2,6 +2,7 @@
+ import functools
+ import http
+ import logging
++import os
+ import msgpack
+ import numpy as np
+ import time
+@@ -16,7 +17,19 @@
+ logger.setLevel(logging.INFO)
+ 
+ 
+-__all__ = ["WebsocketPolicyServer"]
++__all__ = ["WebsocketPolicyServer", "task_from_request"]
++
++_TASK_IDS = None
++
++
++def task_from_request(obs) -> str:
++    """Quartz workspace addition: task name for the evaluator's `task_id` (BEHAVIOR-1K B100_task_misc.csv numbering,
++    verified identical to the training tasks.jsonl indices for all 100 tasks, 13 Oct 2026)."""
++    global _TASK_IDS
++    if _TASK_IDS is None:
++        import json, pathlib
++        _TASK_IDS = json.loads((pathlib.Path(__file__).parents[1] / "configs/tasks/b1k_task_ids.json").read_text())
++    return _TASK_IDS[str(int(np.asarray(obs["task_id"]).ravel()[0]))]
+ 
+ 
+ class WebsocketPolicyServer:
+@@ -31,8 +44,10 @@
+         host: str = "0.0.0.0",
+         port: int = 8000,
+         metadata: dict | None = None,
++        auto_task: bool = False,
+     ) -> None:
+         self._policy = policy
++        self._auto_task = auto_task          # multi-task serving: the prompt follows each request's task_id
+         self._host = host
+         self._port = port
+         self._metadata = metadata or {}
+@@ -49,6 +64,10 @@
+             compression=None,
+             max_size=None,
+             process_request=_health_check,
++            # Quartz workspace change (13 Oct): no server keepalive pings. The default (ping every 20 s, 20 s timeout)
++            # dropped a heavy-scene rollout ("no close frame received or sent") while the simulator kept the client
++            # busy; the official client already runs its own keepalive (ping_interval=60, ping_timeout=300).
++            ping_interval=None,
+         ) as server:
+             await server.serve_forever()
+ 
+@@ -68,14 +87,39 @@
+                     continue
+ 
+                 obs = deepcopy(result)
++                # Quartz workspace addition: the evaluator's optional action-chunk replay protocol
++                # (`--replay-action-chunk-size K`): return the current action plus the next K-1 planned ones.
++                chunk_size = int(obs.pop("__action_chunk_size__", 0))
++                if self._auto_task:
++                    self._policy.set_task(task_from_request(obs))
+ 
+                 infer_time = time.monotonic()
+-                action = self._policy.act(obs)
++                if chunk_size > 1:
++                    chunk = self._policy.act_chunk(obs, chunk_size)
++                    action = chunk[..., 0, :]
++                else:
++                    action = self._policy.act(obs)
+                 infer_time = time.monotonic() - infer_time
++                # Quartz workspace addition (opt-in: B1K_LOG_INFER=1): per-request timing summary every 100 requests.
++                # Calls slower than 20 ms ran the model; faster ones were served from the cached action chunk.
++                if os.environ.get("B1K_LOG_INFER") == "1":
++                    _stats = self.__dict__.setdefault("_b1k_stats", [])
++                    _stats.append(infer_time * 1000)
++                    if len(_stats) >= 100:
++                        _model = [t for t in _stats if t > 20]; _cached = [t for t in _stats if t <= 20]
++                        logger.info(f"INFER last {len(_stats)} requests: model calls {len(_model)} "
++                                    f"mean {sum(_model) / max(len(_model), 1):.1f} ms max {max(_model, default=0):.1f} ms; "
++                                    f"cached {len(_cached)} mean {sum(_cached) / max(len(_cached), 1):.2f} ms; "
++                                    f"overall mean {sum(_stats) / len(_stats):.1f} ms per action; "
++                                    f"compressed chunks {getattr(self._policy, 'n_compressed', 0)}/"
++                                    f"{getattr(self._policy, 'n_chunks', 0)}")
++                        _stats.clear()
+ 
+                 action = {
+                     "action": action.cpu().numpy(),
+                 }
++                if chunk_size > 1:
++                    action["action_chunk"] = chunk.cpu().numpy()
+                 action["server_timing"] = {
+                     "infer_ms": infer_time * 1000,
+                 }
+diff --git a/src/openpi/shared/b1k_correction_rules.py b/src/openpi/shared/b1k_correction_rules.py
+new file mode 100644
+--- /dev/null
++++ b/src/openpi/shared/b1k_correction_rules.py
+@@ -0,0 +1,237 @@
++"""Gripper-failure correction for BEHAVIOR-1K, ported from the 2025 winning solution.
++
++PROVENANCE
++  Ported from IliaLarchenko/behavior-1k-solution `src/b1k/shared/correction_rules.py` (Apache-2.0), the only
++  component with an isolated ablation in either 2025 paper:
++      "Gripper opening correction rule showed 2.2x increase in q-score for a subset of 13 tasks with 3 episodes
++       each (39 episodes total)"
++      "This correction rule alone approximately doubled our success rate in selected tasks where grabbing objects
++       was a common failure mode."
++  It exists because the dominant failure mode in their hand-labelled taxonomy is DEXTERITY (~1/3 of all failures):
++  the gripper closes on nothing and the policy, never having seen that state in the idealized demos, freezes.
++
++WHAT IS DIFFERENT HERE
++  They hand-wrote the gating tables for 50 tasks (ALWAYS_OPEN_LEFT_GRIPPER_TASKS, MIN_STAGE_FOR_CLOSURE, ...).
++  We DERIVE them from the demonstrations for all 100 tasks -- see scripts/adopt/derive_gripper_table.py. The
++  question the table answers is exactly theirs: "in this task, at this stage, do the demos ever close this gripper?"
++
++CONVENTIONS (verified against our dataset, not assumed)
++  Model state is the 23-dim B1K vector; index 14 = left gripper width, 22 = right.
++  Each finger qpos lies in [0, 0.05] and the width is their sum, so raw width in [0, 0.1], normalized
++  width*20 - 1 in [-1, +1]:  -1 fully closed, +1 fully open.
++  CLOSED_THRESHOLD = -0.98 is deliberately strict -- their comment: "very strict threshold to avoid false
++  positives". A false positive force-opens a real grasp, which is worse than a missed correction, so every
++  ambiguity in this module is resolved toward NOT correcting.
++
++BEHAVIOUR WHEN IT FIRES
++  The entire predicted action chunk is replaced by hold-position (current state tiled over the horizon) with the
++  offending gripper commanded fully open (+1.0). That is their design: stop whatever the policy was doing, let go,
++  and let the next chunk re-plan from a recoverable state.
++"""
++
++from __future__ import annotations
++
++import dataclasses
++import json
++import logging
++from pathlib import Path
++
++import numpy as np
++
++logger = logging.getLogger(__name__)
++
++LEFT_GRIPPER_IDX = 14
++RIGHT_GRIPPER_IDX = 22
++CLOSED_THRESHOLD = -0.98
++OPEN_COMMAND = 1.0
++
++# A (task, stage) counts as "the demos close this gripper here" only if closure appears in at least this FRACTION
++# of its frames. CALIBRATED, not guessed: swept against the winner's hand-built 50-task table
++# (scripts/adopt/calibrate_gripper_threshold.py). 0.002 maximises agreement at 94/100 while never being STRICTER
++# than their human-validated table -- i.e. it never introduces a false-positive correction they would have avoided.
++# Raising it to 0.005+ starts over-correcting (2 tasks); lowering it to 0 drops agreement to 84/100 because a
++# handful of initialisation frames licenses closure for an entire task.
++MIN_CLOSED_FRAC = 0.002
++
++
++@dataclasses.dataclass
++class CorrectionStats:
++    checked: int = 0
++    fired: int = 0
++    left: int = 0
++    right: int = 0
++
++
++class GripperCorrector:
++    """Table-driven port of the winner's gripper rule, covering all 100 tasks."""
++
++    def __init__(self, table_path: str | Path, closed_threshold: float = CLOSED_THRESHOLD,
++                 min_closed_frac: float = MIN_CLOSED_FRAC, enabled: bool = True):
++        self.enabled = enabled
++        self.closed_threshold = closed_threshold
++        self.min_closed_frac = min_closed_frac
++        self.stats = CorrectionStats()
++        t = json.loads(Path(table_path).read_text())
++        names = t["task_names"]                      # {"0": "turning_on_radio", ...}
++        self._first_closure: dict[str, dict[str, int | None]] = {}
++
++        def _first(per, side):
++            # A stage counts as "closure expected" only if closure is PREVALENT there, not merely present:
++            # initialisation frames (gripper starts closed) otherwise mark whole stages on ~0.003% of frames and
++            # silently disable the correction for that task. See MIN_CLOSED_FRAC.
++            hits = sorted(int(s) for s, v in per.items()
++                          if v[f"{side}_closed"] >= self.min_closed_frac * max(v["frames"], 1))
++            return hits[0] if hits else None
++
++        for idx, name in names.items():
++            per = t["per_task"].get(str(idx), {}).get("stages", {})
++            left = [_first(per, "left")] if _first(per, "left") is not None else []
++            right = [_first(per, "right")] if _first(per, "right") is not None else []
++            # None => the demos NEVER close this gripper in this task => any closure is a failed grasp
++            self._first_closure[name] = {"left": left[0] if left else None,
++                                         "right": right[0] if right else None}
++        logger.info("GripperCorrector: %d tasks; never-close left=%d right=%d",
++                    len(self._first_closure),
++                    sum(1 for v in self._first_closure.values() if v["left"] is None),
++                    sum(1 for v in self._first_closure.values() if v["right"] is None))
++
++    def _closure_expected(self, task: str, side: str, stage: int | None) -> bool:
++        """Do the demonstrations justify a closed gripper here? Unknown tasks/stages => assume yes (do not correct)."""
++        rec = self._first_closure.get(task)
++        if rec is None:
++            return True                       # unknown task: never intervene
++        first = rec[side]
++        if first is None:
++            return False                      # never closed anywhere in this task
++        if stage is None:
++            return True                       # no stage signal: fall back to task level only
++        return stage >= first
++
++    def correct(self, task: str, stage: int | None, state: np.ndarray, actions: np.ndarray):
++        """Return (actions, fired, info). `actions` is (horizon, action_dim); `state` is the 23-dim model state."""
++        self.stats.checked += 1
++        if not self.enabled:
++            return actions, False, {}
++        left_closed = float(state[LEFT_GRIPPER_IDX]) < self.closed_threshold
++        right_closed = float(state[RIGHT_GRIPPER_IDX]) < self.closed_threshold
++        fix_left = left_closed and not self._closure_expected(task, "left", stage)
++        fix_right = right_closed and not self._closure_expected(task, "right", stage)
++        if not (fix_left or fix_right):
++            return actions, False, {}
++
++        corrected = np.tile(np.asarray(state, dtype=actions.dtype)[: actions.shape[1]], (actions.shape[0], 1))
++        if fix_left:
++            corrected[:, LEFT_GRIPPER_IDX] = OPEN_COMMAND
++            self.stats.left += 1
++        if fix_right:
++            corrected[:, RIGHT_GRIPPER_IDX] = OPEN_COMMAND
++            self.stats.right += 1
++        self.stats.fired += 1
++        info = {"task": task, "stage": stage, "left": fix_left, "right": fix_right,
++                "left_val": float(state[LEFT_GRIPPER_IDX]), "right_val": float(state[RIGHT_GRIPPER_IDX])}
++        logger.info("gripper correction: task=%s stage=%s left=%s right=%s", task, stage, fix_left, fix_right)
++        return corrected, True, info
++
++
++def normalize_gripper_state(state23: np.ndarray) -> np.ndarray:
++    """Convert the RAW gripper widths produced by `extract_state_from_proprio` into the normalized [-1, +1] scale
++    the rule thresholds against.
++
++    THIS CONVERSION IS LOAD-BEARING. `extract_state_from_proprio` sums the two finger qpos and returns the raw
++    width in [0, 0.1]. The winner's thresholds (-0.98 closed, +0.90 open) are on the NORMALIZED scale, because in
++    their pipeline normalisation happens upstream. Raw values are never < -0.98, so comparing raw against those
++    thresholds silently means the rule NEVER fires -- a no-op that looks like a working integration.
++    Caught by scripts/adopt/test_wrapper_integration.py.
++    """
++    out = np.array(state23, dtype=np.float64, copy=True)
++    for i in (LEFT_GRIPPER_IDX, RIGHT_GRIPPER_IDX):
++        out[i] = out[i] * 20.0 - 1.0          # [0, 0.1] -> [-1, +1]
++    return out
++
++
++def stage_of(frame: int, episode_length: int, num_stages: int) -> int:
++    """The winner's purely-temporal stage index (validated: our re-derivation reproduces their 50-task table exactly)."""
++    if episode_length <= 0 or num_stages <= 0:
++        return 0
++    return int(np.clip(int(frame / (episode_length / num_stages)), 0, num_stages - 1))
++
++
++# ---------------------------------------------------------------------------------------------------------------
++# Action compression, ported from the 2025 winning solution (their `eval_b1k_wrapper.py`).
++#
++# WHAT IT DOES. The policy predicts a 32-step chunk. Instead of executing the first 20 steps as predicted, take the
++# first 26 and resample them onto 20 steps with a cubic spline. The robot then traces the SAME path 26/20 = 1.3x
++# faster.
++#
++# WHY IT HELPS HERE SPECIFICALLY. Evaluation cuts every episode off at 1.5x the mean human demo length, and the
++# metric is the fraction of goal predicates satisfied AT THE END. Partial credit is roughly half the winner's score
++# (binary success was only 12.4%), so a run that gets 1.3x further down a long task before the timeout scores
++# strictly better even when it never finishes. This buys progress-per-wallclock, which is the quantity the metric
++# actually rewards.
++#
++# WHY ONLY DIMS 0:3 ARE SCALED. Our action layout is base[0:3] torso[3:7] left_arm[7:14] left_gripper[14]
++# right_arm[15:22] right_gripper[22]. Everything except the base is an ABSOLUTE joint target -- replaying the same
++# targets in fewer steps just reaches them sooner, no rescaling needed. The base is a VELOCITY command, so covering
++# the same ground in 20 steps instead of 26 requires multiplying it by the compression factor. Scaling the joint
++# targets too would send the arms to the wrong place; leaving the base unscaled would make it undershoot.
++BASE_VELOCITY_SLICE = slice(0, 3)
++GRIPPER_VARIATION_THRESHOLD = 0.2
++
++
++def check_gripper_variation(actions: np.ndarray, n_check: int) -> tuple[bool, float, float]:
++    """True when a gripper opens/closes appreciably inside the window about to be compressed.
++
++    Interpolating through a grasp is the one case where compression is actively harmful: a cubic spline across a
++    step change in gripper command smears the open->close transition over several steps, so the fingers are still
++    closing while the arm has already moved on, and the object is knocked away instead of picked up. The winner
++    gates on this rather than compressing unconditionally.
++    """
++    w = actions[:n_check]
++    left = float(np.max(w[:, LEFT_GRIPPER_IDX]) - np.min(w[:, LEFT_GRIPPER_IDX]))
++    right = float(np.max(w[:, RIGHT_GRIPPER_IDX]) - np.min(w[:, RIGHT_GRIPPER_IDX]))
++    return (left > GRIPPER_VARIATION_THRESHOLD or right > GRIPPER_VARIATION_THRESHOLD), left, right
++
++
++def compress_action_chunk(actions: np.ndarray, n_from: int, n_to: int) -> tuple[np.ndarray, bool]:
++    """Resample `actions[:n_from]` onto `n_to` steps. Returns (chunk, compressed?).
++
++    Falls back to the uncompressed first `n_to` actions -- never to something in between -- when compression is
++    unsafe or impossible, so the caller always receives exactly `n_to` executable steps.
++    """
++    from scipy.interpolate import interp1d
++
++    actions = np.asarray(actions)
++
++    def _uncompressed() -> np.ndarray:
++        """Exactly `n_to` steps of the raw plan, padded by HOLDING if the chunk is short.
++
++        The caller writes into a fixed (batch, n_to, dim) buffer, so returning a short array would corrupt it.
++        Padding repeats the last absolute joint target (= hold position) but ZEROES the base velocity: repeating
++        a velocity command would keep the base driving indefinitely, which is the opposite of a safe fallback.
++        """
++        out = actions[:n_to].copy()
++        if out.shape[0] < n_to:
++            pad = np.repeat(out[-1:], n_to - out.shape[0], axis=0)
++            pad[:, BASE_VELOCITY_SLICE] = 0.0
++            out = np.concatenate([out, pad], axis=0)
++        return out
++
++    if n_to >= n_from or actions.shape[0] < n_from or n_from < 4:      # cubic needs >= 4 samples
++        return _uncompressed(), False
++    high_var, _, _ = check_gripper_variation(actions, n_from)
++    if high_var:
++        return _uncompressed(), False
++
++    src = actions[:n_from]
++    xs = np.linspace(0, n_from - 1, n_from)
++    xt = np.linspace(0, n_from - 1, n_to)
++    out = np.empty((n_to, src.shape[1]), dtype=np.float64)
++    for d in range(src.shape[1]):
++        out[:, d] = interp1d(xs, src[:, d], kind="cubic")(xt)
++    # The spline maps executed step 0..n_to-1 onto predicted step 0..n_from-1, so the trajectory is time-warped by
++    # (n_from-1)/(n_to-1) -- for 26->20 that is 25/19 = 1.3158, NOT 26/20 = 1.3000.
++    # The winner scaled the base by n_from/n_to, which leaves the base under-driving the arm by ~1.2%. We use the
++    # ratio the spline actually applies so the base and the joint targets describe the same motion. The difference
++    # is small, but it is a provable inconsistency rather than a tuned value, so there is nothing to preserve.
++    out[:, BASE_VELOCITY_SLICE] *= (n_from - 1) / (n_to - 1)
++    return out.astype(actions.dtype), True
+diff --git a/src/openpi/shared/eval_b1k_wrapper.py b/src/openpi/shared/eval_b1k_wrapper.py
+--- a/src/openpi/shared/eval_b1k_wrapper.py
++++ b/src/openpi/shared/eval_b1k_wrapper.py
+@@ -15,6 +15,11 @@
+         action_horizon: int,
+         max_len: int,
+         obs_size: tuple[int, int] = (224, 224),
++        gripper_table: str | None = None,
++        task_name: str | None = None,
++        stage_fn=None,
++        compress_from: int | None = None,
++        compress_to: int | None = None,
+     ) -> None:
+         # Load robot config from registry
+         self.robot = ROBOT_REGISTRY[robot]
+@@ -32,6 +37,35 @@
+             if action_config.is_eef and action_config.indices is not None:
+                 self.gripper_indices.extend(action_config.indices)
+         # Vectorized action buffers (initialized on first call)
++        # --- Quartz workspace addition: gripper-failure correction, ported from the 2025 winning solution.
++        # OPT-IN: disabled unless `gripper_table` is given, so default behaviour is unchanged.
++        # Their ablation: "2.2x increase in q-score for a subset of 13 tasks". See
++        # openpi/shared/b1k_correction_rules.py and docs/phase-5-adopting-2025-systems.md.
++        # `stage_fn` is optional: with no stage signal the rule degrades gracefully to the TASK-level test
++        # ("this task never closes this gripper at all"), which still covers 90/100 tasks for the left gripper
++        # and 78/100 for the right. A learned stage head can be supplied later without touching this code.
++        self.task_name = task_name or text_prompt
++        self.stage_fn = stage_fn
++        self.gripper_corrector = None
++        if gripper_table:
++            from openpi.shared.b1k_correction_rules import GripperCorrector
++            self.gripper_corrector = GripperCorrector(gripper_table)
++
++        # --- Quartz workspace addition: action compression, ported from the 2025 winning solution.
++        # OPT-IN: off unless BOTH compress_from and compress_to are given, so the stock path is untouched.
++        # Their defaults were 26 -> 20 (factor 1.3). See b1k_correction_rules.compress_action_chunk for the
++        # reasoning, especially why only the base velocity dims are rescaled.
++        self.compress_from = compress_from
++        self.compress_to = compress_to
++        self.compression_enabled = bool(compress_from and compress_to and compress_to < compress_from)
++        if self.compression_enabled and compress_from > action_horizon:
++            raise ValueError(f"compress_from={compress_from} exceeds action_horizon={action_horizon}")
++        # Replanning cadence: with compression we consume `compress_to` steps per chunk, not `action_horizon`.
++        # Getting this wrong is silent -- the robot would simply re-run stale actions -- so it is derived here once.
++        self.execute_steps = self.compress_to if self.compression_enabled else action_horizon
++        self.n_compressed = 0
++        self.n_chunks = 0
++
+         self.batch_size = None
+         self.action_buffer = None  # Shape: (batch, max_sequences, max_horizon, action_dim)
+         self.sequence_indices = None  # Shape: (batch, max_sequences) - current position in each sequence
+@@ -115,6 +149,47 @@
+         pos_idx = safe_indices[:, :, None]
+         return self.action_buffer[batch_idx, seq_idx, pos_idx].squeeze(-2)
+ 
++    def _apply_gripper_correction(self, input_obs, indices, target_action):
++        """Overwrite a predicted chunk with hold-position + open gripper when the demos say this gripper is never
++        closed here. No-op unless a gripper table was supplied."""
++        if self.gripper_corrector is None:
++            return target_action
++        from openpi.policies.b1k_policy import extract_state_from_proprio
++        from openpi.shared.b1k_correction_rules import normalize_gripper_state
++
++        proprio = np.asarray(input_obs[f"{self.robot.name}::proprio"])
++        if proprio.ndim == 1:
++            proprio = proprio[None]
++        stage = self.stage_fn() if self.stage_fn is not None else None
++        for k, i in enumerate(indices):
++            state23 = np.asarray(extract_state_from_proprio(proprio[i], self.robot)).reshape(-1)
++            # raw finger-sum widths -> the normalized scale the thresholds are defined on (see that function)
++            state23 = normalize_gripper_state(state23)
++            fixed, fired, info = self.gripper_corrector.correct(
++                self.task_name, stage, state23, target_action[k]
++            )
++            if fired:
++                target_action[k] = fixed[:, : target_action.shape[2]]
++        return target_action
++
++    def _compress_actions(self, target_action: np.ndarray) -> np.ndarray:
++        """Resample each predicted chunk to `compress_to` steps. No-op unless compression is enabled.
++
++        Applied AFTER the gripper correction on purpose: the correction may replace a chunk with a hold-position
++        command, and that replacement should be compressed like any other chunk rather than bypassing the timing.
++        """
++        if not self.compression_enabled:
++            return target_action
++        from openpi.shared.b1k_correction_rules import compress_action_chunk
++
++        out = np.empty((target_action.shape[0], self.compress_to, target_action.shape[2]), dtype=target_action.dtype)
++        for k in range(target_action.shape[0]):
++            chunk, did = compress_action_chunk(target_action[k], self.compress_from, self.compress_to)
++            out[k] = chunk
++            self.n_compressed += int(did)
++            self.n_chunks += 1
++        return out
++
+     def act_receding_horizon(self, input_obs):
+         """
+         receding horizon: execute actions from current plan for up to action_horizon steps, then replan.
+@@ -127,7 +202,7 @@
+             needs_inference = np.ones(batch_size, dtype=bool)
+         else:
+             needs_inference = (self.sequence_indices[:, 0] >= self.sequence_lengths[:, 0]) | (
+-                (self.step_counter % self.action_horizon) == 0
++                (self.step_counter % self.execute_steps) == 0
+             )
+ 
+         if needs_inference.any():
+@@ -137,6 +212,8 @@
+             for i in indices_needing_inference:
+                 action.append(self.policy.infer(input_batch[i]))
+             target_action = np.array([a["actions"].copy() for a in action])  # (sub_batch_size, T, action_dim)
++            target_action = self._apply_gripper_correction(input_obs, indices_needing_inference, target_action)
++            target_action = self._compress_actions(target_action)
+ 
+             # Initialize buffers on first inference
+             if self.action_buffer is None:
+@@ -353,6 +430,43 @@
+             final_actions = final_actions[0]
+         return torch.from_numpy(final_actions)
+ 
++    def set_task(self, task_name: str):
++        """Quartz workspace addition (multi-task serving, `--task b1k/auto`): switch prompt and task when the evaluator's
++        task_id names another task. A new task always starts from a fresh plan; the same task is a no-op."""
++        if task_name == self.task_name:
++            return
++        from openpi.configs.tasks import TASK_REGISTRY
++        self.text_prompt = TASK_REGISTRY["b1k"][task_name]
++        self.task_name = task_name
++        self.reset()
++
++    def act_chunk(self, input_obs, k: int):
++        """Quartz workspace addition: the evaluator's optional action-chunk replay protocol
++        (BEHAVIOR-1K docs/challenge/evaluation.md, `--replay-action-chunk-size K`).
++        Returns the current action plus the next k-1 actions already planned from this observation, shape
++        (..., k, action_dim), and advances the buffers by k steps. Identical to k per-step act() calls whenever the
++        current plan still holds k actions before its replan point. Otherwise (e.g. k=16 while compression consumes
++        20 steps per plan) it replans from THIS observation rather than crossing the replan point, so a chunk is
++        always open-loop from one observation and the evaluator's chunk size can never crash the server."""
++        if self.control_mode != "receding_horizon" or not 1 <= k <= self.execute_steps:
++            raise ValueError(f"chunk replay needs receding_horizon and k <= {self.execute_steps}; got "
++                             f"{self.control_mode}, k={k}")
++        if self.step_counter is not None:
++            remaining = self.execute_steps - self.step_counter % self.execute_steps  # actions left in this plan
++            if (remaining < k).any():
++                self.step_counter[:] = 0                  # due for a replan: the next call runs the model
++        first = self.act_receding_horizon(input_obs).numpy()
++        idx = self.sequence_indices[:, 0]  # already advanced past `first`
++        if (idx + k - 1 > self.sequence_lengths[:, 0]).any():
++            raise ValueError("chunk is longer than the planned sequence")
++        rest = np.stack([self.action_buffer[b, 0, idx[b] : idx[b] + k - 1] for b in range(len(idx))])
++        self.sequence_indices[:, 0] += k - 1
++        self.step_counter += k - 1
++        chunk = np.concatenate([first.reshape(len(idx), 1, -1), rest], axis=1)
++        if first.ndim == 1:
++            chunk = chunk[0]
++        return torch.from_numpy(chunk)
++
+     def act(self, input_obs):
+         """Dispatch to the appropriate action method based on control mode."""
+         if self.control_mode == "receding_temporal":
+diff --git a/src/openpi/shared/eval_b1k_wrapper_test.py b/src/openpi/shared/eval_b1k_wrapper_test.py
+new file mode 100644
+--- /dev/null
++++ b/src/openpi/shared/eval_b1k_wrapper_test.py
+@@ -0,0 +1,126 @@
++import numpy as np
++import pytest
++
++from openpi.shared.eval_b1k_wrapper import B1KPolicyWrapper
++
++T, A = 32, 23  # model chunk length, action dim
++
++
++class _FakePolicy:
++    """Each infer() returns a distinct (T, A) chunk, so replayed actions identify the call that produced them."""
++
++    def __init__(self, steady_grippers=False):
++        self.calls = 0
++        self.steady_grippers = steady_grippers  # constant gripper dims, so compression is not vetoed by its grasp guard
++
++    def infer(self, _):
++        self.calls += 1
++        a = np.arange(T * A, dtype=np.float32).reshape(T, A) + 1000 * self.calls
++        if self.steady_grippers:
++            a[:, [14, 22]] = 1.0
++        return {"actions": a}
++
++    def reset(self):
++        pass
++
++
++def _obs(batch=None):
++    """Observation keys exactly as BEHAVIOR-1K v3.9.3's evaluator sends them (robot `name: robot_r1` in r1pro.yaml,
++    cameras from its eval.camera_sensor_names, flattened as `<robot>::<sensor>::<modality>`)."""
++    shape = () if batch is None else (batch,)
++    obs = {"robot_r1::proprio": np.zeros((*shape, 61), dtype=np.float32)}
++    for cam in ("zed_link", "left_realsense_link", "right_realsense_link"):
++        obs[f"robot_r1::robot_r1:{cam}:Camera:0::rgb"] = np.zeros((*shape, 64, 64, 4), dtype=np.uint8)
++    return obs
++
++
++def _wrapper(policy):
++    return B1KPolicyWrapper(policy=policy, robot="b1k/R1Pro", text_prompt="x", control_mode="receding_horizon",
++                            action_horizon=16, max_len=T)
++
++
++@pytest.mark.parametrize("batch", [None, 2])
++def test_act_chunk_matches_per_step_act(batch):
++    step_policy, chunk_policy = _FakePolicy(), _FakePolicy()
++    per_step = np.stack(_run_steps(_wrapper(step_policy), batch, 48))  # (48, ..., A)
++    w = _wrapper(chunk_policy)
++    chunks = [w.act_chunk(_obs(batch), 16) for _ in range(3)]
++    replayed = np.concatenate([c.numpy() for c in chunks], axis=-2)  # (..., 48, A)
++    np.testing.assert_array_equal(np.moveaxis(replayed, -2, 0), per_step)
++    assert chunk_policy.calls == step_policy.calls  # same model calls, at the same steps
++    for c in chunks:  # protocol: the first action of the chunk is the current action
++        assert c.shape == ((16, A) if batch is None else (batch, 16, A))
++
++
++def _run_steps(w, batch, n):
++    return [w.act(_obs(batch)).numpy() for _ in range(n)]
++
++
++def test_act_chunk_replans_instead_of_crossing_a_replan_boundary():
++    policy = _FakePolicy()
++    w = _wrapper(policy)
++    first = w.act(_obs()).numpy()                 # one per-step action: only 15 planned actions remain
++    chunk = w.act_chunk(_obs(), 16).numpy()       # cannot be served from this plan -> replan from this observation
++    assert policy.calls == 2
++    np.testing.assert_array_equal(chunk, _FakePolicy().infer(None)["actions"][:16] + 1000)  # 2nd plan, steps 0..15
++    assert not np.array_equal(first, chunk[0])
++
++
++def test_act_chunk_longer_than_a_plan_is_rejected():
++    with pytest.raises(ValueError):
++        _wrapper(_FakePolicy()).act_chunk(_obs(), 17)
++
++
++def _compressed(policy):
++    return B1KPolicyWrapper(policy=policy, robot="b1k/R1Pro", text_prompt="x", control_mode="receding_horizon",
++                            action_horizon=26, max_len=T, compress_from=26, compress_to=20)
++
++
++def test_compressed_chunk_matching_the_plan_equals_per_step():
++    step_policy, chunk_policy = _FakePolicy(True), _FakePolicy(True)
++    per_step = np.stack(_run_steps(_compressed(step_policy), None, 60))
++    w = _compressed(chunk_policy)
++    replayed = np.concatenate([w.act_chunk(_obs(), 20).numpy() for _ in range(3)])
++    np.testing.assert_allclose(replayed, per_step, rtol=0, atol=1e-6)
++    assert chunk_policy.calls == step_policy.calls == 3
++    assert w.n_compressed == 3                    # the spline really ran on every plan
++
++
++def test_compressed_server_with_evaluator_chunk_16_does_not_crash():
++    """Compression consumes 20 steps per plan; an evaluator asking for 16 must get a replan, never an exception."""
++    policy = _FakePolicy(True)
++    w = _compressed(policy)
++    chunks = [w.act_chunk(_obs(), 16).numpy() for _ in range(4)]
++    assert policy.calls == 4                      # every request starts a fresh plan (replan every 16 steps)
++    assert w.n_compressed == 4
++    for c in chunks:
++        assert c.shape == (16, A)
++    ref = _compressed(_FakePolicy(True)).act_chunk(_obs(), 20).numpy()
++    np.testing.assert_allclose(chunks[0], ref[:16], rtol=0, atol=1e-6)   # first 16 steps of the compressed plan
++
++
++class _PromptPolicy(_FakePolicy):
++    def __init__(self):
++        super().__init__(); self.prompts = []
++
++    def infer(self, x):
++        self.prompts.append(x["prompt"]); return super().infer(x)
++
++
++def test_set_task_switches_prompt_and_resets_the_plan():
++    policy = _PromptPolicy()
++    w = _wrapper(policy)
++    w.act(_obs()); w.act(_obs())                      # 1 inference, mid-plan
++    w.set_task("cook_broccolini")
++    w.act(_obs())                                     # new task -> fresh plan, new prompt
++    assert policy.prompts == ["x", "cook_broccolini"] and w.task_name == "cook_broccolini"
++    w.set_task("cook_broccolini"); w.act(_obs())      # same task again: no reset, still replaying the plan
++    assert len(policy.prompts) == 2
++
++
++def test_task_from_request_maps_evaluator_ids():
++    from openpi.serving.websocket_b1k_server import task_from_request
++    assert task_from_request({"task_id": np.array([[96]])}) == "cook_broccolini"
++    assert task_from_request({"task_id": 0}) == "turning_on_radio"
++    with pytest.raises(KeyError):
++        task_from_request({})
+diff --git a/src/openpi/training/checkpoints.py b/src/openpi/training/checkpoints.py
+--- a/src/openpi/training/checkpoints.py
++++ b/src/openpi/training/checkpoints.py
+@@ -4,6 +4,7 @@
+ import concurrent.futures as futures
+ import dataclasses
+ import logging
++import os
+ from typing import List, Protocol
+ 
+ from etils import epath
+@@ -22,7 +23,30 @@
+ ) -> tuple[ocp.CheckpointManager, bool]:
+     checkpoint_dir = epath.Path(checkpoint_dir).resolve()
+     resuming = False
+-    if checkpoint_dir.exists():
++    # --- Quartz workspace addition (T69). On several hosts the parameters are REPLICATED across hosts (FSDP inside a
++    # node, data-parallel across nodes), and orbax's default replica-parallel save splits every shard between the
++    # replicas with an eager jax.lax.slice. After any other eager JAX work in the process (the held-out exam, the
++    # LRSCHED log line), that slice is dispatched to the wrong GPU ("Buffer ... is on device cuda:0, but replica is
++    # assigned to device cuda:2") and the save aborts the job -- on 27 Sep at the first mid-run save of the production
++    # rehearsal. Without replica parallelism each shard is written whole by one replica: no slicing, no eager op. A
++    # single host has one replica, so this changes nothing there. B1K_ORBAX_REPLICA_PARALLEL=1 restores the default.
++    if jax.process_count() > 1 and os.environ.get("B1K_ORBAX_REPLICA_PARALLEL", "0") != "1":
++        ocp.type_handlers.register_type_handler(
++            jax.Array, ocp.type_handlers.ArrayHandler(use_replica_parallel=False), override=True)
++        logging.info("orbax: replica-parallel save disabled on multi-host (T69)")
++    if overwrite and jax.process_count() > 1:
++        # --- Quartz workspace addition (multi-host). Upstream wipes the directory on EVERY process. On two nodes both
++        # rmtree the same Lustre directory at once: one gets "OSError: [Errno 116] Stale file handle" and dies, the
++        # other waits at the next barrier until JAX aborts (job 10558695, 21 Sep). Only process 0 deletes; everyone then
++        # meets at a barrier. The barrier is UNCONDITIONAL: if each process decided via its own exists() check, one
++        # could look in the instant between rmtree and mkdir, skip the barrier, and leave the other waiting forever.
++        from jax.experimental import multihost_utils
++        if jax.process_index() == 0 and checkpoint_dir.exists():
++            checkpoint_dir.rmtree()
++            checkpoint_dir.mkdir(parents=True, exist_ok=True)
++            logging.info(f"Wiped checkpoint directory {checkpoint_dir} (process 0 of {jax.process_count()})")
++        multihost_utils.sync_global_devices("openpi_overwrite_checkpoint_dir")
++    elif checkpoint_dir.exists():
+         if overwrite:
+             checkpoint_dir.rmtree()
+             checkpoint_dir.mkdir(parents=True, exist_ok=True)
+diff --git a/src/openpi/training/config.py b/src/openpi/training/config.py
+--- a/src/openpi/training/config.py
++++ b/src/openpi/training/config.py
+@@ -3,6 +3,7 @@
+ import abc
+ from collections.abc import Sequence
+ import dataclasses
++import os
+ import difflib
+ import logging
+ import pathlib
+@@ -30,6 +31,7 @@
+ import openpi.training.misc.roboarena_config as roboarena_config
+ import openpi.training.optimizer as _optimizer
+ import openpi.training.weight_loaders as weight_loaders
++import openpi.shared.nnx_utils as nnx_utils
+ import openpi.transforms as _transforms
+ 
+ ModelType: TypeAlias = _model.ModelType
+@@ -423,6 +425,12 @@
+             }
+         )
+ 
++        # RepackTransform keeps ONLY the keys listed above, so the stage head's inputs have to be requested
++        # explicitly or they are dropped before B1KInputs ever sees them (which is exactly how the first
++        # attempt silently trained with no auxiliary loss at all).
++        if os.environ.get("B1K_STAGE_AUX") == "1":
++            repack_mapping.update({k: k for k in ("frame_index", "episode_index", "task_index")})
++
+         repack_transform = _transforms.Group(inputs=[_transforms.RepackTransform(repack_mapping)])
+ 
+         # Prepare data for policy training
+@@ -452,7 +460,12 @@
+             data_transforms=data_transforms,
+             model_transforms=model_transforms,
+             action_sequence_keys=(robot_config.action_key,),
+-            use_quantile_norm=False,
++            # Quartz workspace patch: z-score by default (upstream behaviour), quantile when asked.
++            # The 2025 runner-up trained their released b1k checkpoints with use_quantile_norm=True, so loading
++            # their weights into a z-score pipeline would feed the action head differently scaled targets than it
++            # was trained on -- the same class of mismatch that made the winner's checkpoint useless to us (T45).
++            # Our norm_stats.json already carries q01/q99, so this is only a choice of which statistics to apply.
++            use_quantile_norm=os.environ.get("B1K_QUANTILE_NORM", "0") == "1",
+         )
+ 
+ 
+@@ -755,14 +768,27 @@
+     #  ================= behavior configs =================
+     TrainConfig(
+         name="pi05_b1k",
++        # Quartz workspace patch (opt-in: B1K_FREEZE_VISION=1): freeze the SigLIP vision tower. (The 2025 winner's
++        # paper says "Frozen SigLIP", but their public `freeze_vision_backbone=True` only passes train=False to the
++        # image encoder -- a dropout switch, and SigLIP's dropout is 0 -- while their optimizer still updates `img`;
++        # checked 26 Sep, docs/tonight-2026-09-26.md. This filter is a REAL freeze.) Frozen parameters are cast to bf16, get no
++        # optimizer state and no gradient, so this removes 414.8M parameters' worth of Adam moments, gradients
++        # and EMA copy and skips the backward pass through 27 vision layers. Default off = upstream behaviour.
++        freeze_filter=nnx_utils.PathRegex(".*img.*") if os.environ.get("B1K_FREEZE_VISION") == "1" else nnx.Nothing(),
+         model=pi0_config.Pi0Config(action_horizon=32, pi05=True),
+         data=LeRobotB1KDataConfig(
+-            repo_id="turning_on_radio",
++            # Quartz workspace patch: `base_config` is tyro-Suppressed (not settable from the CLI), so the
++            # dataset root / repo_id come from the environment (set by scripts/slurm/train_pi05.sbatch).
++            repo_id=os.environ.get("B1K_REPO_ID", "turning_on_radio"),
+             base_config=DataConfig(
+                 data_cls=_lerobot_compat.LeRobotDataset,
+-                dataset_root="/viscam/u/shiyuc/openpi/2026-challenge-demos/b1k/turning_on_radio",
++                dataset_root=os.environ.get("B1K_DATASET_ROOT", "/viscam/u/shiyuc/openpi/2026-challenge-demos/b1k/turning_on_radio"),
+                 prompt_from_task=True,
+-                dataset_kwargs={"tolerance_s": 5e-4},
++                # Quartz workspace patch: 5e-4 s was the fork's value. Our 224 re-encode leaves a ~1 ms pts drift in at least
++                # one file (chunk-023/file-004, T54), which at 5e-4 raises FrameTimestampError and killed a 2-node job.
++                # 5e-3 s accepts a millisecond of drift and is still 6x tighter than a 33 ms frame period, so a wrong
++                # frame is still rejected. B1K_TOLERANCE_S overrides.
++                dataset_kwargs={"tolerance_s": float(os.environ.get("B1K_TOLERANCE_S", "5e-3"))},
+             ),
+             robot_config_name="b1k/R1Pro",
+         ),
+diff --git a/src/openpi/training/data_loader.py b/src/openpi/training/data_loader.py
+--- a/src/openpi/training/data_loader.py
++++ b/src/openpi/training/data_loader.py
+@@ -16,6 +16,95 @@
+ import openpi.training.lerobot_compat as _lerobot_compat
+ import openpi.transforms as _transforms
+ 
++
++def _patch_lerobot_seek_mode() -> None:
++    """Quartz workspace patch: choose torchcodec's seek mode from the DATA instead of hard-coding it.
++
++    LeRobot hard-codes seek_mode="approximate", which maps a frame index to a position WITHOUT reading the packet
++    index. That is correct only when frames are stored in display order, i.e. when the video has no B-frames:
++      * the original 2026 challenge videos have none            -> "approximate" is correct AND fast
++      * our first 224 transcode (libx265 superfast) has them    -> "approximate" returns the WRONG frame ~37% of
++        the time (T39), so those files need "exact"
++    "exact" is always correct but scans the packet index on every open: measured 0.821 s per open on the B-frame
++    files and still 0.086 s on B-frame-free ones, against 0.003 s for "approximate" (T41). Choosing wrong costs
++    either correctness or ~25x the decode time, so we do not guess: on the first decoder the patch probes one file
++    with ffprobe and picks "approximate" when has_b_frames == 0, "exact" otherwise. B1K_VIDEO_SEEK_MODE overrides.
++    Module level + _worker_init_fn: DataLoader workers are `spawn`ed and import this module, so they decide too.
++    """
++    try:
++        import lerobot.datasets.video_utils as _vu
++    except ImportError:
++        return
++    if getattr(_vu.VideoDecoderCache, "_b1k_patched", False):
++        return
++    import collections as _collections
++    import threading as _threading
++
++    import fsspec
++    from torchcodec.decoders import VideoDecoder
++
++    def _mode_for(video_path: str) -> str:
++        forced = os.environ.get("B1K_VIDEO_SEEK_MODE")
++        if forced:
++            return forced
++        try:
++            import subprocess
++            out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
++                                  "stream=has_b_frames", "-of", "csv=p=0", str(video_path)],
++                                 capture_output=True, text=True, timeout=60).stdout.strip()
++            mode = "approximate" if out and int(out) == 0 else "exact"
++        except Exception:
++            mode = "exact"                      # the always-correct choice if the probe fails
++        logging.info(f"b1k video seek mode: {mode} (probed {video_path})")
++        return mode
++
++    # Upstream's cache NEVER evicts: it keeps a decoder and an open file handle for every video the worker has
++    # ever touched. With 3 tasks that is 9 files; on the full root each worker wanders over 5,286 files and the
++    # process grows without bound until Slurm's OOM killer takes the job (host RAM, not GPU) -- job 10571879
++    # step 69/70, killed at step 59 with 16 workers and step 33 with 32. Keeping the N most recently used
++    # decoders bounds it. A miss is cheap now that the videos have no B-frames: 0.003 s to reopen (T41).
++    _cap = int(os.environ.get("B1K_DECODER_CACHE", "64"))
++
++    def get_decoder(self, video_path):
++        video_path = str(video_path)
++        with self._lock:
++            if not isinstance(self._cache, _collections.OrderedDict):
++                # LeRobot builds its module-level `_default_decoder_cache` at import time -- before this patch
++                # replaces __init__ -- so that instance still carries a plain dict, which has no move_to_end.
++                # Convert whatever we are handed, which covers instances made before and after the patch.
++                self._cache = _collections.OrderedDict(self._cache)
++            if video_path in self._cache:
++                self._cache.move_to_end(video_path)          # LRU: mark as most recently used
++            else:
++                mode = getattr(type(self), "_b1k_seek_mode", None) or _mode_for(video_path)
++                type(self)._b1k_seek_mode = mode
++                file_handle = fsspec.open(video_path).__enter__()
++                try:
++                    decoder = VideoDecoder(file_handle, seek_mode=mode)
++                except Exception:
++                    file_handle.close()
++                    raise
++                self._cache[video_path] = (decoder, file_handle)
++                while len(self._cache) > _cap:               # evict the least recently used, closing its handle
++                    _, (_, old_handle) = self._cache.popitem(last=False)
++                    try:
++                        old_handle.close()
++                    except Exception:
++                        pass
++            return self._cache[video_path][0]
++
++    def _b1k_init(self):
++        self._cache = _collections.OrderedDict()             # ordered so eviction can pick the oldest
++        self._lock = _threading.Lock()
++
++    _vu.VideoDecoderCache.get_decoder = get_decoder
++    _vu.VideoDecoderCache.__init__ = _b1k_init
++    _vu.VideoDecoderCache._b1k_patched = True
++    logging.info(f"b1k decoder cache: at most {_cap} open videos per worker (upstream: unbounded)")
++
++
++_patch_lerobot_seek_mode()
++
+ T_co = TypeVar("T_co", covariant=True)
+ 
+ 
+@@ -56,7 +145,21 @@
+         self._transform = _transforms.compose(transforms)
+ 
+     def __getitem__(self, index: SupportsIndex) -> T_co:
+-        return self._transform(self._dataset[index])
++        # Quartz workspace patch (T54): a single bad video read must not kill a multi-day multi-node job. One
++        # FrameTimestampError in one worker on one node took down a 2-node run (the surviving process was aborted by
++        # the JAX coordination service). Retry a few times with a different random index, logging each failure so
++        # a systematic problem stays visible; give up only if every attempt fails. B1K_GETITEM_RETRIES=0 disables.
++        retries = int(os.environ.get("B1K_GETITEM_RETRIES", "8"))
++        for attempt in range(retries + 1):
++            try:
++                return self._transform(self._dataset[index])
++            except Exception as e:  # noqa: BLE001 -- anything the reader raises; the job must live
++                if attempt >= retries:
++                    raise
++                logging.warning("sample %s failed (%s: %s); resampling (attempt %d/%d)",
++                                index, type(e).__name__, str(e)[:160], attempt + 1, retries)
++                index = int(np.random.randint(len(self._dataset)))
++        raise RuntimeError("unreachable")
+ 
+     def __len__(self) -> int:
+         return len(self._dataset)
+@@ -146,6 +249,30 @@
+         },
+         **dataset_kwargs,
+     )
++
++    # Quartz workspace patch (opt-in, B1K_SKIP_DEPTH=1): do not decode the depth video streams.
++    # pi0.5's R1Pro config reads only observation.rgb.* -- depth is never used -- yet LeRobot decodes EVERY video
++    # feature per sample. Depth is 2.08 TB of the 3.09 TB dataset (2.2x the RGB bytes), so on the full root it
++    # dominates Lustre I/O: the training loader measured 10.1 samples/s against the 78 the GPUs need (job 10524630).
++    # The reader skips any key absent from meta.video_keys, a property derived from meta.features; `features` is
++    # INSTANCE data, so re-typing the depth entries survives pickling into `spawn`ed workers (a class-level patch
++    # would not). RGB, state and actions take the unchanged code path -- verified by scripts/profiling/
++    # verify_skip_depth_parity.py. See docs/research-depth-input.md.
++    if os.environ.get("B1K_SKIP_DEPTH", "0") == "1":
++        _meta = getattr(dataset, "meta", None)
++        _depth = set(getattr(_meta, "depth_keys", []) or [])
++        _skipped = []
++        for _holder in (getattr(_meta, "features", None), (getattr(_meta, "info", None) or {}).get("features")):
++            if isinstance(_holder, dict):
++                for _k, _ft in _holder.items():
++                    if _k in _depth and isinstance(_ft, dict) and _ft.get("dtype") == "video":
++                        _ft["dtype"] = "_skipped_depth_video"
++                        _skipped.append(_k)
++        _left = [k for k in _meta.video_keys if k in _depth]
++        if _left:
++            raise RuntimeError(f"B1K_SKIP_DEPTH: failed to disable depth decoding for {_left}")
++        logging.info(f"B1K_SKIP_DEPTH=1: depth decoding disabled for {sorted(set(_skipped))}; "
++                     f"still decoding {_meta.video_keys}")
+ 
+     if data_config.prompt_from_task:
+         dataset = TransformedDataset(
+@@ -299,6 +426,62 @@
+     )
+ 
+ 
++
++class TaskTemperedSampler(torch.utils.data.Sampler):
++    """Quartz workspace addition (B1K_TASK_ALPHA, docs/task-sampling-strategy.md): draw a task with probability
++    proportional to (its frame count)^alpha, then a frame uniformly inside that task's contiguous index block.
++    alpha=1 is frame-proportional (stock), 0 is task-uniform. Sampling is with replacement; each process (rank), each
++    resumed link (resume_step) and each pass draws its own stream, reproducibly (T65)."""
++
++    def __init__(self, ranges, *, alpha: float, num_samples: int, seed: int, rank: int = 0, resume_step: int = 0):
++        self._starts = np.asarray([a for a, _ in ranges], np.int64)
++        self._sizes = np.asarray([b - a for a, b in ranges], np.int64)
++        w = self._sizes.astype(np.float64) ** alpha
++        self._p = w / w.sum()
++        self._n, self._key, self._pass = int(num_samples), (int(seed), int(rank), int(resume_step)), 0
++
++    def shares(self) -> np.ndarray:
++        return self._p
++
++    def __len__(self) -> int:
++        return self._n
++
++    def __iter__(self):
++        rng = np.random.default_rng(np.random.SeedSequence([*self._key, self._pass]))
++        self._pass += 1
++        left = self._n
++        while left > 0:
++            k = min(left, 1_000_000)
++            t = rng.choice(len(self._p), size=k, p=self._p)
++            idx = self._starts[t] + (rng.random(k) * self._sizes[t]).astype(np.int64)
++            yield from idx.tolist()
++            left -= k
++
++
++def _b1k_task_ranges(dataset_len: int) -> list[tuple[int, int]]:
++    """Per-task [start, end) index blocks from the dataset root's episode metadata; refuses if they do not tile the
++    dataset exactly (e.g. a subset root with re-based indices), because then the sampler would draw wrong frames."""
++    import glob
++
++    import pyarrow.parquet as pq
++
++    root = os.environ["B1K_DATASET_ROOT"]
++    rows = []
++    for f in sorted(glob.glob(f"{root}/meta/episodes/chunk-*/*.parquet")):
++        rows += pq.read_table(f, columns=["task_index", "dataset_from_index", "dataset_to_index"]).to_pylist()
++    by = {}
++    for r in rows:
++        a, b = by.get(r["task_index"], (None, None))
++        by[r["task_index"]] = (r["dataset_from_index"] if a is None else min(a, r["dataset_from_index"]),
++                               r["dataset_to_index"] if b is None else max(b, r["dataset_to_index"]))
++    ranges = sorted(by.values())
++    total = sum(r["dataset_to_index"] - r["dataset_from_index"] for r in rows)
++    if total != dataset_len or sum(b - a for a, b in ranges) != total or ranges[0][0] != 0 or ranges[-1][1] != dataset_len:
++        raise ValueError(f"B1K_TASK_ALPHA: task blocks do not tile the dataset ({len(ranges)} tasks, {total} frames in "
++                         f"metadata vs {dataset_len} in the dataset); refusing to sample")
++    return ranges
++
++
+ def create_b1k_data_loader(
+     config: _config.TrainConfig,
+     *,
+@@ -311,10 +494,41 @@
+     dataset = create_b1k_dataset(data_config=data_config, action_horizon=config.model.action_horizon)
+     dataset = transform_dataset(dataset, data_config, skip_norm_stats=skip_norm_stats)
+ 
++    # --- Quartz workspace addition (multi-host): THIS is the loader B1K training uses (train_b1k.py:456), not
++    # create_torch_data_loader. Without a per-process sampler every node shuffles the same dataset with the same seed
++    # and loads IDENTICAL samples -- found on 2-node job 10558555, where the global batch of 8 was the same 4 samples
++    # twice: correct gradients, double the compute for the same data. DistributedSampler gives each process a disjoint
++    # shard. Inert on one process (sampler stays None, behaviour unchanged).
++    sampler = None
++    # T65: a resumed link must NOT replay the stream from its start. Checkpoints do not store the loader position, so
++    # every link used to draw the same permutation (same seed, epoch 0) -- ~2-day links would all re-read the same
++    # first ~10% of the data. The stream is now keyed by the step the link resumes from (0 on a fresh run, which keeps
++    # fresh runs bit-identical to before). train_b1k.py sets B1K_RESUME_STEP.
++    _resume = int(os.environ.get("B1K_RESUME_STEP", "0"))
++    _alpha = os.environ.get("B1K_TASK_ALPHA")
++    if _alpha:
++        sampler = TaskTemperedSampler(
++            _b1k_task_ranges(len(dataset)), alpha=float(_alpha), num_samples=len(dataset) // jax.process_count(),
++            seed=config.seed, rank=jax.process_index(), resume_step=_resume)
++        _sh = np.sort(sampler.shares())
++        logging.info(f"task-tempered sampler: alpha={_alpha} process {jax.process_index()}/{jax.process_count()} "
++                     f"resume_step={_resume}; task shares min {100*_sh[0]:.2f}% median {100*np.median(_sh):.2f}% "
++                     f"max {100*_sh[-1]:.2f}% over {len(_sh)} tasks")
++    elif jax.process_count() > 1:
++        sampler = torch.utils.data.distributed.DistributedSampler(
++            dataset, num_replicas=jax.process_count(), rank=jax.process_index(),
++            shuffle=shuffle, seed=config.seed, drop_last=True,
++        )
++        sampler.set_epoch(_resume)
++        _first = [i for _, i in zip(range(3), iter(sampler))]
++        logging.info(f"multi-host sampler (b1k): process {jax.process_index()}/{jax.process_count()} gets "
++                     f"{len(sampler)} of {len(dataset)} samples; resume_step={_resume}; first indices {_first}")
++
+     data_loader = TorchDataLoader(
+         dataset,
+         local_batch_size=config.batch_size // jax.process_count(),
+         sharding=sharding,
++        sampler=sampler,
+         shuffle=shuffle,
+         num_batches=num_batches,
+         num_workers=config.num_workers,
+@@ -362,6 +576,17 @@
+     # For PyTorch DDP, create DistributedSampler and divide batch size by world size
+     # For JAX, divide by process count
+     sampler = None
++    if framework == "jax" and jax.process_count() > 1:
++        # --- Quartz workspace addition (multi-host, opt-in via B1K_MULTIHOST=1): give each JAX process a DISJOINT
++        # shard of the dataset, exactly as DistributedSampler does for torch DDP below. Without it every node would
++        # shuffle with the same seed and draw identical batches -- two nodes' compute for one node's data.
++        sampler = torch.utils.data.distributed.DistributedSampler(
++            dataset, num_replicas=jax.process_count(), rank=jax.process_index(),
++            shuffle=shuffle, seed=seed, drop_last=True,
++        )
++        _first = next(iter(sampler), None)
++        logging.info(f"multi-host sampler: process {jax.process_index()}/{jax.process_count()} gets "
++                     f"{len(sampler)} of {len(dataset)} samples (first index {_first}); shards are disjoint by construction")
+     if framework == "pytorch":
+         if torch.distributed.is_initialized():
+             sampler = torch.utils.data.distributed.DistributedSampler(
+@@ -465,7 +690,10 @@
+                 execute in the main process.
+             seed: The seed to use for shuffling the data.
+         """
+-        if jax.process_count() > 1:
++        # Upstream refuses multi-process loading. The machinery below already supports it (per-process local batch,
++        # jax.make_array_from_process_local_data), so the Quartz workspace lifts the guard ONLY when explicitly opted
++        # in; the per-process sampler that makes it correct is added in create_torch_data_loader.
++        if jax.process_count() > 1 and os.environ.get("B1K_MULTIHOST") != "1":
+             raise NotImplementedError("Data loading with multiple processes is not supported.")
+ 
+         if len(dataset) < local_batch_size:
+@@ -495,6 +723,10 @@
+             num_workers=num_workers,
+             multiprocessing_context=mp_context,
+             persistent_workers=num_workers > 0,
++            # Quartz workspace addition (T70, opt-in B1K_LOADER_IN_ORDER=0): hand over batches as they complete. In
++            # order (torch default), ONE worker stuck on a slow filesystem read idles the whole node even when the
++            # other workers have later batches ready. The sampler is random, so batch order carries no meaning.
++            in_order=os.environ.get("B1K_LOADER_IN_ORDER", "1") != "0",
+             collate_fn=_collate_fn,
+             worker_init_fn=_worker_init_fn,
+             drop_last=True,
+@@ -537,6 +769,7 @@
+     # means that this approach will not work for selecting the backend.
+     os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+     os.environ["XLA_PYTHON_CLIENT_ALLOCATOR"] = "platform"
++    _patch_lerobot_seek_mode()
+ 
+ 
+ class RLDSDataLoader:
+diff --git a/src/openpi/training/optimizer.py b/src/openpi/training/optimizer.py
+--- a/src/openpi/training/optimizer.py
++++ b/src/openpi/training/optimizer.py
+@@ -1,4 +1,5 @@
+ import dataclasses
++import os
+ from typing import Protocol, runtime_checkable
+ 
+ import jax.numpy as jnp
+@@ -102,8 +103,30 @@
+         return optax.sgd(lr, momentum=self.momentum, nesterov=self.nesterov)
+ 
+ 
++def wsd_from_env(lr_schedule: LRScheduleConfig) -> optax.Schedule | None:
++    """Quartz workspace addition (opt-in: B1K_WSD="<stable_end>,<total>"): warmup-stable-decay. The same linear
++    warm-up as the configured schedule (its `warmup_steps`, `peak_lr`), then the peak held constant through step
++    `stable_end`, then a (1 - sqrt) cool-down to 0 at `total` (Hagele et al. 2024, arXiv 2405.18392). A run can be
++    compared with another only after its cool-down; the checkpoint at `stable_end` is un-annealed and can be continued.
++    """
++    spec = os.environ.get("B1K_WSD")
++    if not spec:
++        return None
++    stable_end, total = (int(x) for x in spec.split(","))
++    warmup, peak = lr_schedule.warmup_steps, lr_schedule.peak_lr
++    if not warmup <= stable_end < total:
++        raise ValueError(f"B1K_WSD needs warmup ({warmup}) <= stable_end < total, got {spec}")
++
++    def schedule(step):
++        warm = peak / (warmup + 1) + (peak - peak / (warmup + 1)) * jnp.minimum(step, warmup) / warmup
++        frac = jnp.clip((step - stable_end) / (total - stable_end), 0.0, 1.0)
++        return jnp.where(step < warmup, warm, peak * (1.0 - jnp.sqrt(frac)))
++
++    return schedule
++
++
+ def create_optimizer(
+     optimizer: OptimizerConfig, lr_schedule: LRScheduleConfig, weight_decay_mask: at.PyTree | None = None
+ ) -> optax.GradientTransformation:
+-    lr = lr_schedule.create()
++    lr = wsd_from_env(lr_schedule) or lr_schedule.create()
+     return optimizer.create(lr, weight_decay_mask=weight_decay_mask)
+diff --git a/src/openpi/training/weight_loaders.py b/src/openpi/training/weight_loaders.py
+--- a/src/openpi/training/weight_loaders.py
++++ b/src/openpi/training/weight_loaders.py
+@@ -50,8 +50,11 @@
+     def load(self, params: at.Params) -> at.Params:
+         # We are loading np.ndarray and relying on the training code to properly convert and shard the params.
+         loaded_params = _model.restore_params(download.maybe_download(self.params_path), restore_type=np.ndarray)
+-        # Add all missing LoRA weights.
+-        return _merge_params(loaded_params, params, missing_regex=".*lora.*")
++        # Add all missing LoRA weights, and the auxiliary stage head when it is enabled (B1K_STAGE_AUX=1): it
++        # does not exist in pi05_base, so without this the load fails its exact-structure check. Keeping it in
++        # `missing_regex` means the head starts from its own initialisation while every pretrained tensor still
++        # comes from the checkpoint. See docs/architecture-decision.md.
++        return _merge_params(loaded_params, params, missing_regex=".*(lora|stage_head).*")
+ 
+ 
+ @dataclasses.dataclass(frozen=True)
+diff --git a/src/openpi/transforms.py b/src/openpi/transforms.py
+--- a/src/openpi/transforms.py
++++ b/src/openpi/transforms.py
+@@ -1,5 +1,6 @@
+ from collections.abc import Callable, Mapping, Sequence
+ import dataclasses
++import os
+ import re
+ from typing import Protocol, TypeAlias, TypeVar, runtime_checkable
+ 
+@@ -111,6 +112,40 @@
+         return data
+ 
+ 
++
++# --- Quartz workspace addition: per-key normalisation modes (docs/normalization-decision.md) -----------------------
++# B1K_NORM_STATE=q|z and B1K_NORM_ACTIONS=q|z|zstep override `use_quantiles` for that key only. `zstep` is a z-score
++# per horizon step and joint, from B1K_ACTION_PERSTEP (scripts/adopt/compute_perstep_stats.py) -- the 2025 winner's
++# per-timestamp normalisation: our arm/torso actions are offsets from the current state, so their spread grows ~9x
++# along the chunk and one global scale squeezes the steps the robot executes first. Unset: stock behaviour.
++_b1k_perstep_cache: dict = {}
++
++
++def _b1k_mode(key: str, use_quantiles: bool) -> str:
++    var = {"state": "B1K_NORM_STATE", "actions": "B1K_NORM_ACTIONS"}.get(key)
++    mode = (os.environ.get(var) if var else None) or ("q" if use_quantiles else "z")
++    if mode not in ("q", "z") and not (key == "actions" and mode == "zstep"):
++        raise ValueError(f"{var}={mode!r}: expected q or z" + (" or zstep" if key == "actions" else ""))
++    return mode
++
++
++def _b1k_perstep() -> tuple[np.ndarray, np.ndarray]:
++    path = os.environ["B1K_ACTION_PERSTEP"]      # KeyError when zstep is asked for without a file: fail loudly
++    if path not in _b1k_perstep_cache:
++        z = np.load(path)
++        _b1k_perstep_cache[path] = (np.asarray(z["mean"], np.float32), np.asarray(z["std"], np.float32))
++    return _b1k_perstep_cache[path]
++
++
++def _b1k_apply(data, norm_stats, fns: dict, use_quantiles: bool, strict: bool):
++    flat, sel = flatten_dict(data), flatten_dict(norm_stats)
++    if strict:
++        for k in sel:
++            if k not in flat:
++                raise ValueError(f"Selector key {k} not found in tree")
++    return unflatten_dict({k: (fns[_b1k_mode(k, use_quantiles)](v, sel[k]) if k in sel else v) for k, v in flat.items()})
++
++
+ @dataclasses.dataclass(frozen=True)
+ class Normalize(DataTransformFn):
+     norm_stats: at.PyTree[NormStats] | None
+@@ -127,12 +162,14 @@
+         if self.norm_stats is None:
+             return data
+ 
+-        return apply_tree(
+-            data,
+-            self.norm_stats,
+-            self._normalize_quantile if self.use_quantiles else self._normalize,
+-            strict=self.strict,
+-        )
++        return _b1k_apply(data, self.norm_stats,
++                          {"z": self._normalize, "q": self._normalize_quantile, "zstep": self._normalize_step},
++                          self.use_quantiles, self.strict)
++
++    def _normalize_step(self, x, stats: NormStats):
++        mean, std = _b1k_perstep()
++        h, d = x.shape[-2], x.shape[-1]
++        return (x - mean[:h, :d]) / (std[:h, :d] + 1e-6)
+ 
+     def _normalize(self, x, stats: NormStats):
+         mean, std = stats.mean[..., : x.shape[-1]], stats.std[..., : x.shape[-1]]
+@@ -160,12 +197,15 @@
+             return data
+ 
+         # Make sure that all the keys in the norm stats are present in the data.
+-        return apply_tree(
+-            data,
+-            self.norm_stats,
+-            self._unnormalize_quantile if self.use_quantiles else self._unnormalize,
+-            strict=True,
+-        )
++        return _b1k_apply(data, self.norm_stats,
++                          {"z": self._unnormalize, "q": self._unnormalize_quantile, "zstep": self._unnormalize_step},
++                          self.use_quantiles, True)
++
++    def _unnormalize_step(self, x, stats: NormStats):
++        mean, std = _b1k_perstep()
++        h, r = x.shape[-2], mean.shape[-1]
++        out = x[..., :r] * (std[:h] + 1e-6) + mean[:h]
++        return np.concatenate([out, x[..., r:]], axis=-1) if x.shape[-1] > r else out
+ 
+     def _unnormalize(self, x, stats: NormStats):
+         mean = pad_to_dim(stats.mean, x.shape[-1], axis=-1, value=0.0)

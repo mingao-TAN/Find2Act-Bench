@@ -1,0 +1,6 @@
+local/
+results/
+data/
+upstream/
+__pycache__/
+*.pyc

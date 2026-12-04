@@ -1,0 +1,142 @@
+[
+  {
+    "scene": "Beechwood_0_int",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "hotel_suite_large",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "office_large",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "restaurant_urban",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "school_computer_lab_and_infirmary",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "house_single_floor",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "Ihlen_0_int",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "Merom_0_int",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "grocery_store_cafe",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "Wainscott_0_int",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "Pomaria_1_int",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "office_bike",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "office_cubicles_left",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "office_vendor_machine",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "restaurant_asian",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "restaurant_brunch",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "restaurant_cafeteria",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "restaurant_hotel",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "school_biology",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  },
+  {
+    "scene": "school_geography",
+    "floor_id": 0,
+    "episodes": 30,
+    "single_floor_metadata_passed": true,
+    "single_floor_runtime_passed": true
+  }
+]

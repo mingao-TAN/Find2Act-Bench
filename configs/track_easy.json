@@ -1,0 +1,156 @@
+{
+  "benchmark": "b1k_fetch_grasp_600_easy",
+  "protocol_version": "0.5-two-track-rc",
+  "robot": "r1pro",
+  "runtime": {
+    "omnigibson": "3.9.3",
+    "isaacsim": "6.0.1.0",
+    "torch": "2.11.0"
+  },
+  "development_scenes": [
+    "house_double_floor_lower"
+  ],
+  "test_scene_candidates": [
+    "Beechwood_0_int",
+    "hotel_suite_large",
+    "office_large",
+    "restaurant_urban",
+    "school_computer_lab_and_infirmary",
+    "house_single_floor",
+    "Ihlen_0_int",
+    "Merom_0_int",
+    "grocery_store_cafe",
+    "Wainscott_0_int",
+    "Pomaria_1_int",
+    "office_bike",
+    "office_cubicles_left",
+    "office_vendor_machine",
+    "restaurant_asian",
+    "restaurant_brunch",
+    "restaurant_cafeteria",
+    "restaurant_hotel",
+    "school_biology",
+    "school_geography"
+  ],
+  "categories": {
+    "cola_bottle": "cola bottle",
+    "coffee_cup": "coffee cup",
+    "apple": "apple",
+    "banana": "banana",
+    "box_of_crackers": "cracker box",
+    "tennis_ball": "tennis ball",
+    "toothbrush": "toothbrush",
+    "alarm_clock": "alarm clock",
+    "paper_bag": "paper bag",
+    "mouse": "computer mouse"
+  },
+  "layout_seeds": [
+    101,
+    202,
+    303
+  ],
+  "initial_model_pool": {
+    "cola_bottle": "oyqdtz",
+    "coffee_cup": "ckkwmj",
+    "apple": "bwteqh",
+    "banana": "verqwv",
+    "box_of_crackers": "cmdigf",
+    "tennis_ball": "rgekxe",
+    "toothbrush": "ifxlss",
+    "alarm_clock": "trwyaq",
+    "paper_bag": "bzsxgw",
+    "mouse": "cduwda"
+  },
+  "initial_bin_model": {
+    "category": "trash_can",
+    "model": "djgllo"
+  },
+  "robot_camera_resolution": [
+    256,
+    256
+  ],
+  "bin_categories": [
+    "trash_can",
+    "public_trash_can",
+    "recycling_bin"
+  ],
+  "support_categories": [
+    "breakfast_table",
+    "coffee_table",
+    "console_table",
+    "desk",
+    "conference_table",
+    "countertop",
+    "bottom_cabinet",
+    "dining_table",
+    "table"
+  ],
+  "constraints": {
+    "start_to_pick_m": [
+      5.0,
+      10.0
+    ],
+    "pick_to_place_m": [
+      3.0,
+      8.0
+    ],
+    "support_height_m": [
+      0.55,
+      0.95
+    ],
+    "candidate_attempts_per_slot": 180,
+    "lift_m": 0.1,
+    "stable_seconds": 2.0,
+    "max_sim_seconds": null,
+    "minimum_start_upright_z": 0.98,
+    "grasp_attempt_limit": null,
+    "max_wall_seconds": 600.0
+  },
+  "policy_observations": [
+    "head_rgbd",
+    "left_wrist_rgb",
+    "right_wrist_rgb",
+    "proprio",
+    "relative_odometry",
+    "head_camera_calibration",
+    "instruction"
+  ],
+  "rules": {
+    "physical_grasp_only": true,
+    "allow_local_base_adjustment": true,
+    "allow_early_bin_discovery_and_memory": true,
+    "initial_target_and_bin_hidden": true,
+    "scene_holdout_claim": "Existing scene suite; several scenes have been used during development. No strict unseen-scene claim.",
+    "completion": "Find the instructed target, physically grasp it, lift it at least 0.10 m above its initial height and continuously hold the grasp and lift for 2 simulation seconds. Terminate immediately on success, within 600 wall-clock seconds. No phase or simulation-time limit. The monotonic timer starts before policy initialization, after scene loading and initial sensor validation. Model loading, switching, inference, actions and in-episode logging count; final artifact flushing and cleanup do not.",
+    "single_floor": "Exactly one floor_trav_N.png navigation level; no staircase objects; loaded floor tops within 0.25 m of z=0. All episodes use floor 0.",
+    "grasp_attempts": "Recorded for analysis; no attempt limit in the main time-limited track."
+  },
+  "single_floor_required": true,
+  "scene_floor_tolerance_m": 0.25,
+  "release_status": "release candidate; track-specific baseline in progress",
+  "completion_mode": "grasp_lift_hold",
+  "timing_mode": "wall_clock",
+  "category_selection": {
+    "principle": "Different geometry and recognizable appearance; physical validation required before release.",
+    "one_model_per_category": true,
+    "asset_scaling_allowed": false,
+    "descriptions_zh": {
+      "cola_bottle": "可乐瓶",
+      "coffee_cup": "咖啡杯",
+      "apple": "苹果",
+      "banana": "香蕉",
+      "box_of_crackers": "饼干盒",
+      "tennis_ball": "网球",
+      "toothbrush": "牙刷",
+      "alarm_clock": "小闹钟",
+      "paper_bag": "纸袋",
+      "mouse": "鼠标"
+    },
+    "selected_by_user": true
+  },
+  "generation_require_feasibility_screen": true,
+  "track": "easy",
+  "track_name": "V1",
+  "display_name": "Find2Act-Bench",
+  "track_title": "Search & Grasp"
+}

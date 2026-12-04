@@ -1,0 +1,34 @@
+{
+  "benchmark": "b1k_fetch_dispose_600_hard",
+  "display_name": "Find2Act-Bench",
+  "scenes": 20,
+  "episodes": 600,
+  "categories": {
+    "alarm_clock": 60,
+    "apple": 60,
+    "banana": 60,
+    "box_of_crackers": 60,
+    "coffee_cup": 60,
+    "cola_bottle": 60,
+    "mouse": 60,
+    "paper_bag": 60,
+    "tennis_ball": 60,
+    "toothbrush": 60
+  },
+  "completion_mode": "target_inside",
+  "timing_mode": "wall_clock",
+  "time_limit_sim_seconds": null,
+  "time_limit_wall_seconds": 1000.0,
+  "tracks": {
+    "V1": {
+      "max_wall_seconds": 600.0,
+      "completion_mode": "grasp_lift_hold"
+    },
+    "V2": {
+      "max_wall_seconds": 1000.0,
+      "completion_mode": "target_inside"
+    }
+  },
+  "layouts_shared_between_tracks": true,
+  "end_to_end_validation": "pending"
+}

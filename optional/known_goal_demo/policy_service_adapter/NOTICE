@@ -1,0 +1,30 @@
+Author Docker runtime source adaptation for BEHAVIOR pi0.5
+
+Source image: ghcr.io/vivekchandra1324/b1k-pi05-policy:135199
+Published by VivekChandra1324 for pi05-behavior-2026-dexterity.
+Author source overlay was extracted from the image's /opt/openpi source.
+Patch base: https://github.com/wensi-ai/openpi
+Base revision: 0cc8e355f7bac0976db1cc3139b1ff0379feea60
+OpenPI originates from Physical Intelligence; the BEHAVIOR fork, model author,
+and upstream contributors retain their rights. Apache-2.0 LICENSE accompanies
+this source adaptation. The image's runtime changes are redistributed here;
+this benchmark does not claim authorship of them.
+
+The complete extracted author overlay is included as a patch, covering request
+task routing, action-chunk serving, R1Pro observation mapping, model stage-head
+structure, per-key normalization, and the author's configuration definitions.
+Some author training-related definitions are present to preserve the released
+model/checkpoint implementation; no training is performed by this demo.
+The public image's serving environment and gripper-rule table are also included.
+No later private modifications from the local development checkout were used.
+
+The author's b1k_correction_rules.py attributes its gripper correction and action
+compression to IliaLarchenko/behavior-1k-solution (Apache-2.0). That provenance is
+retained in the distributed source patch. Model parameters remain frozen, but
+the author's default runtime compresses 26 predicted actions to 20 and may apply
+gripper protection; executed actions are not universally raw model outputs.
+
+No weights, normalization/tokenizer caches, simulator assets, scene snapshots,
+private serving configuration, credentials, or virtual environments are included.
+Gemma terms are supplied separately for reference; users obtain model weights
+and other assets from their official sources under the applicable terms.
