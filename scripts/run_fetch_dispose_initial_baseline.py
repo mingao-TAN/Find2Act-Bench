@@ -34,10 +34,11 @@ def summarize(out,manifest):
     for path in (out/'results').glob('*/*/result.json'):
         row=read(path)
         if row['episode_id'] in selected:rows[row['episode_id']]=row
-    terminal={k:v for k,v in rows.items() if v['status'] in ('finished','error','interrupted')}
+    terminal={k:v for k,v in rows.items() if v['status'] in ('finished','error')}
+    interrupted={k:v for k,v in rows.items() if v['status']=='interrupted'}
     tasks=[dict(episode_id=k,scene=k.rsplit('__',2)[0],category=k.rsplit('__',2)[1]) for k in sorted(selected)]
     protocol=read(out/'protocol.json') if (out/'protocol.json').exists() else read(Path(manifest['episode_root'])/'protocol.json')
-    score=score_results(dict(protocol=protocol,episodes=tasks),list(terminal.values()))
+    score=score_results(dict(protocol=protocol,episodes=tasks),list(terminal.values())+list(interrupted.values()))
     successes=sum(bool(r.get('success')) for r in terminal.values())
     checks=[read(p) for p in (out/'feasibility').glob('*/*.json')]
     reference=manifest.get('existing_generation_screen')
@@ -47,6 +48,7 @@ def summarize(out,manifest):
         timing_mode=protocol.get('timing_mode','simulation'),
         max_wall_seconds=protocol['constraints'].get('max_wall_seconds'),
         selected_episodes=len(selected),attempted=len(rows),completed=len(terminal),
+        interrupted=len(interrupted),excluded_interrupted_episode_ids=sorted(interrupted),
         successes=successes,failures=sum(not r.get('success',False) for r in terminal.values()),
         runtime_errors=sum(r['status']=='error' for r in terminal.values()),
         remaining=len(selected)-len(terminal),success_rate_completed=successes/len(terminal) if terminal else None,
@@ -78,7 +80,7 @@ def summarize(out,manifest):
     track_label=f" [{report['track_name']}]" if report['track_name'] else ''
     text=(f"Find2Act-Bench{track_label} 初始基线：{len(report['per_scene'])} 场景、{len(selection_categories)} 类物品、{len(selected)} 个固定任务；种子 {', '.join(selection_seeds)}\n"
           +(f"每项统一 {report['max_wall_seconds']:g} 秒真实墙钟时间；无阶段时间限制。\n" if report['timing_mode']=='wall_clock' else '')+
-          f"已完成 {report['completed']}/100；成功 {successes}；失败 {report['failures']}；运行报错 {report['runtime_errors']}。\n"
+          f"已完成 {report['completed']}/100；成功 {successes}；失败 {report['failures']}；运行报错 {report['runtime_errors']}；中断另列 {len(interrupted)}。\n"
           f"100 项最终成功率：{rate}。\n"
           f"本轮额外必要条件筛查：{len(checks)} 项；通过 {report['feasibility']['screening_passed']}；"
           f"需检查 {report['feasibility']['needs_review']}；报错 {report['feasibility']['errors']}。\n"

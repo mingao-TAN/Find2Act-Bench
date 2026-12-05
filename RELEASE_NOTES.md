@@ -1,22 +1,58 @@
-# Find2Act-Bench v0.2-rc1
+# Find2Act-Bench v1.0.0
 
-首版 GitHub Release 请标记为 **Pre-release**。
+First stable public release of **Find2Act-Bench (F2A-Bench)**: 20 single-floor
+BEHAVIOR-1K scenes × 10 target categories × 3 layout seeds = **600 fixed episode
+layouts**, shared by two separately scored tracks.
 
-Find2Act-Bench（F2A-Bench）基于 BEHAVIOR-1K / OmniGibson，提供移动机器人搜索与操作任务：**20 个单楼层场景 × 10 类目标 × 3 个布局种子 = 600 个 Episode**。两条赛道共用固定布局及任务 ID，分别评分。
-
-| 赛道 | 成功条件 | 总时间上限 |
+| Track | Success | Whole-episode wall-clock limit |
 | --- | --- | --- |
-| V1 — Search & Grasp | 找到指令目标，真实抓取，抬升至少 10 cm，并连续保持抓取和抬升 2 个仿真秒。 | 600 秒真实墙钟 |
-| V2 — Search & Dispose | 将指令目标完整放入指定垃圾桶，同时满足原生 `Inside` 和完整几何包含。 | 1000 秒真实墙钟 |
+| V1 — Search & Grasp | Physically grasp the instructed target, lift it at least 10 cm above its initial height, and continuously hold both grasp and lift for 2 simulation seconds. | 600 s |
+| V2 — Search & Dispose | Put the instructed target fully inside the designated bin; native `Inside` and full geometry containment must both be true. | 1000 s |
 
-两轨均在满足条件后立即结束，无阶段时间上限。计时包含策略初始化、模型加载与切换、推理和动作执行，不包含场景加载及结束后的文件收尾。
+Both tracks terminate immediately on success and have no phase time limits.
+The timer includes policy initialization, model loading/switching, inference,
+actions and in-episode logging, after scene/sensor preparation.
 
-本次提供 benchmark 代码、固定布局 recipes、策略接口、评分工具、复现说明和许可证。官方场景资产、机器人资产及模型权重由参与者自行安装，并遵守相应上游许可；仓库不分发这些资产或权重。
+## Included
 
-当前为发布候选版本：**V1 的固定 100 项初始基线进行中，V2 基线暂停**，尚无完整的双轨初始成功率，也尚未完成 600 项端到端任务验证。参与者可以接入自己的策略运行和评分。
+- Fixed layout recipes for all 600 episodes, scene/category metadata and
+  the 100-episode initial baseline selection.
+- Native environment reconstruction, sensor/action policy interface, rollout
+  entrypoints and submission scoring.
+- Installation, track rules, policy/submission instructions and CPU tests.
+- Optional known-goal navigation + frozen π0.5 example, with its exact task
+  conditions and author-runtime adapter instructions.
+- Original and corrected five-times-speed V1/V2 success videos as release assets.
+  The V2 accelerated video adds a three-second hold of the actual final frame.
 
-GitHub About：
+## Results at release
 
-> Find2Act-Bench: 600 indoor mobile-manipulation episodes for object search, grasping, and disposal in BEHAVIOR-1K.
+- Native reconstruction and two-second stationary hold checks: **600/600 passed**.
+  These checks establish loadability, not 600 end-to-end task solutions.
+- V1 initial unknown-target baseline: **0/37 completed episodes (0%)**;
+  36 search-stage timeouts and one grasp-stage timeout. One operator-interrupted
+  episode is excluded from completed statistics; 62 of the selected 100 remain
+  unattempted. The batch is paused.
+- V2 unknown-target baseline: no completed initial-suite score is reported.
+- Separate known-goal demonstrations on `office_bike__tennis_ball__202`:
+  V1 succeeds in **243.72 s**; V2 releases the ball into the designated bin in
+  **677.47 s**. These oracle-navigation examples do not enter the baseline score.
+  V2 uses the same frozen checkpoint with Task 1 for grasping and Task 54 for
+  disposal, with native base parking during disposal. This is a demonstrated
+  case-specific task-condition transfer, not a general placement-skill claim.
 
-GitHub Topics：`embodied-ai`、`mobile-manipulation`、`object-navigation`、`robotics-benchmark`、`omnigibson`、`behavior-1k`。
+The public layouts are a development-exposed scene suite, not a strict unseen-scene
+split. The full private UKGNav implementation used for the partial baseline is
+not distributed; the benchmark policy interface supports participants' own
+methods, and the optional known-goal example uses upstream navigation instead.
+
+## Runtime and licensing
+
+Tested with OmniGibson 3.9.3 at BEHAVIOR-1K revision
+`e24fdcd238517d9747537deed6b06caa787e0cef`, Isaac Sim 6.0.1.0, PyTorch 2.11.0 and
+Galaxea R1Pro. Participants obtain and accept the upstream simulator, asset,
+robot and model licenses separately. This release contains benchmark code and
+placement recipes; it does not redistribute licensed meshes, textures, native
+scene snapshots, model weights or credentials.
+
+Report results using the supplied scorer and GitHub benchmark-result issue template.

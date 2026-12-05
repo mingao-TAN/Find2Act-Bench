@@ -24,7 +24,7 @@ def protocol_for_track(protocol, track=None):
     result['track_name']=track_name(track)
     result['display_name']=BENCHMARK_NAME
     result['track_title']='Search & Grasp' if track=='easy' else 'Search & Dispose'
-    result['protocol_version']='0.5-two-track-rc'
+    result['protocol_version']='1.0.0'
     result['benchmark']='b1k_fetch_grasp_600_easy' if track=='easy' else 'b1k_fetch_dispose_600_hard'
     result['timing_mode']='wall_clock'
     result['completion_mode']='grasp_lift_hold' if track=='easy' else 'target_inside'
@@ -44,7 +44,7 @@ def protocol_for_track(protocol, track=None):
     result['rules']['completion']=(completion+' No phase or simulation-time limit. '
         'The monotonic timer starts before policy initialization, after scene loading and initial sensor validation. '
         'Model loading, switching, inference, actions and in-episode logging count; final artifact flushing and cleanup do not.')
-    result['release_status']='release candidate; track-specific baseline in progress'
+    result['release_status']='stable benchmark release; partial baseline reported separately'
     return result
 
 

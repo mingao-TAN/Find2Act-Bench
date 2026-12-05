@@ -1,0 +1,14 @@
+{
+  "episode_id": "office_bike__tennis_ball__202",
+  "coarse_pick_pose": [
+    5.63511848449707,
+    8.238122940063477,
+    2.7407356056352747
+  ],
+  "coarse_place_pose": [
+    0.827253339,
+    3.493662764,
+    0.261799388
+  ],
+  "source": "Oracle known-bin goal on opposite side; native eroded-floor connectivity checked. Align carry yaw from current true carried target offset. All arm/gripper motion from frozen policy."
+}

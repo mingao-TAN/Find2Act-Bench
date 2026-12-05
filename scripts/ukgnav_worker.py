@@ -25,7 +25,7 @@ import skimage.morphology
 import torch
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--source', default='/home/z790/UKGNav_V7_star')
+parser.add_argument('--source', default=os.environ.get('B1K_UKGNAV_SOURCE', str(Path(__file__).resolve().parents[1]/'upstream/UKGNav_V7_star')))
 parser.add_argument('--output', required=True)
 parser.add_argument('--model', default='qwen3-vl:8b-instruct')
 parser.add_argument('--initial-scan', type=int, default=19)

@@ -7,8 +7,8 @@ if [[ -d "$ROOT/tools/policy-ffmpeg/usr/lib/x86_64-linux-gnu" ]]; then
 fi
 TASK_POLICY_SOURCE=${B1K_PI05_SOURCE:-$ROOT/upstream/openpi-b1k}
 TASK_POLICY_PYTHON=${B1K_PI05_PYTHON:-$TASK_POLICY_SOURCE/.venv/bin/python}
-TASK_POLICY_ENV=${B1K_PI05_SERVE_ENV:-$ROOT/upstream/policy-image-source/serve.env}
-TASK_POLICY_GRIPPER=${B1K_PI05_GRIPPER_TABLE:-$ROOT/upstream/policy-image-source/gripper_table.json}
+TASK_POLICY_ENV=${B1K_PI05_SERVE_ENV:-$ROOT/optional/known_goal_demo/policy_service_adapter/serve.env}
+TASK_POLICY_GRIPPER=${B1K_PI05_GRIPPER_TABLE:-$ROOT/optional/known_goal_demo/policy_service_adapter/gripper_table.json}
 TASK_POLICY_CHECKPOINT=${B1K_PI05_CHECKPOINT:-$ROOT/models/pi05-behavior-2026-dexterity/checkpoint}
 source "$TASK_POLICY_ENV"
 export XLA_PYTHON_CLIENT_PREALLOCATE=false

@@ -1,6 +1,6 @@
 {
   "format": "fetch_dispose_initial_balanced100_selection_v1",
-  "protocol_version": "0.4-diverse10-rc",
+  "protocol_version": "1.0.0",
   "max_wall_seconds": 600,
   "selection_size": 100,
   "scene_order": [

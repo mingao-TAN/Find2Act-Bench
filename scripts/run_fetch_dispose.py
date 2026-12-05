@@ -238,25 +238,8 @@ def run_episode(args,episode,out,env=None):
 
 
 def default_task_root():
-    """Follow the active local ten-category profile after native validation."""
-    local_tasks=ROOT/'benchmark_runs/fd600-diverse10-20261201/tasks'
-    fallback=local_tasks if local_tasks.is_dir() else ROOT/"local/tasks"
-    pointer=ROOT/'outputs/fetch-dispose-current.json'
-    try:
-        current=read(pointer)
-        tasks=Path(current['task_directory']).expanduser()
-        tasks=(ROOT/tasks).resolve() if not tasks.is_absolute() else tasks.resolve()
-        configuration=Path(current['configuration']).expanduser()
-        configuration=ROOT/configuration if not configuration.is_absolute() else configuration
-        config=read(configuration)
-        protocol=read(tasks/'protocol.json')
-        fields=['benchmark','protocol_version','categories','layout_seeds','timing_mode']
-        if (tasks.is_dir() and len(config.get('categories',{}))==10
-            and all(config.get(k)==protocol.get(k) for k in fields)):
-            return tasks
-    except (OSError,ValueError,TypeError,KeyError):
-        pass
-    return fallback
+    """Locally reconstructed public episodes live outside the source tree."""
+    return ROOT/'local/tasks'
 
 
 def main():

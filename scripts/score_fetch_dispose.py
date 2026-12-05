@@ -10,11 +10,12 @@ def summarize(recipes, results):
     protocol=recipes["protocol"]
     tasks={r["episode_id"]:r for r in recipes["episodes"]}
     if len(tasks)!=len(recipes["episodes"]):raise ValueError("Duplicate task IDs")
-    indexed={}
+    indexed={};seen=set();interrupted=set()
     for result in results:
         key=result.get("episode_id")
         if key not in tasks:raise ValueError(f"Unexpected episode: {key}")
-        if key in indexed:raise ValueError(f"Duplicate result: {key}; one run per episode")
+        if key in seen:raise ValueError(f"Duplicate result: {key}; one run per episode")
+        seen.add(key)
         if result.get("mode")!="policy":raise ValueError("Load tests are not policy submissions")
         if result.get("benchmark")!=protocol["benchmark"] or result.get("protocol_version")!=protocol["protocol_version"]:
             raise ValueError(f"Protocol mismatch: {key}")
@@ -22,6 +23,12 @@ def summarize(recipes, results):
         if wall and (result.get('timing_mode')!='wall_clock' or
                      result.get('wall_time_limit_s')!=protocol['constraints']['max_wall_seconds']):
             raise ValueError(f'Timing protocol mismatch: {key}')
+        if result.get('status')=='interrupted':
+            if result.get('success'):raise ValueError(f'Interrupted success record: {key}')
+            interrupted.add(key)
+            continue  # Preserved attempt, not a completed policy result; denominator stays fixed.
+        if result.get('status') not in ('finished','error'):
+            raise ValueError(f'Nonterminal policy result: {key}; finish or mark the interrupted attempt first')
         if result.get("success"):
             valid=(result.get("status")=="finished" and result.get("done")
                    and result.get("completion_mode")==protocol["completion_mode"])
@@ -41,6 +48,7 @@ def summarize(recipes, results):
         successes=[indexed[k] for k in ids if indexed.get(k,{}).get("success")]
         return dict(episodes=len(ids),submitted=sum(k in indexed for k in ids),
                     missing=sum(k not in indexed for k in ids),successes=len(successes),
+                    excluded_interrupted=sum(k in interrupted for k in ids),
                     success_rate=len(successes)/len(ids) if ids else 0.,
                     errors=sum(indexed.get(k,{}).get("status")=="error" for k in ids),
                     picked_and_lifted=sum(bool(indexed.get(k,{}).get("pick_confirmed")) for k in ids),

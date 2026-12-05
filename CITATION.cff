@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use Find2Act-Bench, cite this software release and the upstream BEHAVIOR-1K work."
+title: "Find2Act-Bench: Search, Grasp and Dispose in BEHAVIOR-1K"
+type: software
+authors:
+  - name: "Find2Act-Bench contributors"
+version: 1.0.0
+date-released: 2026-12-05
+license: MIT
+repository-code: "https://github.com/mingao-TAN/Find2Act-Bench"
+url: "https://github.com/mingao-TAN/Find2Act-Bench/releases/tag/v1.0.0"
+abstract: >-
+  A mobile-manipulation benchmark with 600 fixed episode layouts across
+  20 single-floor BEHAVIOR-1K scenes and 10 target categories. V1 evaluates
+  search and physical grasp/lift/hold within 600 wall-clock seconds. V2
+  evaluates search and disposal into the designated bin within 1000
+  wall-clock seconds. Licensed simulator assets and model weights are
+  installed separately by participants.

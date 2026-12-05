@@ -1,219 +1,79 @@
 # Find2Act-Bench (F2A-Bench)
 
-*Find2Act: A Benchmark for Object Search, Grasping, and Disposal*
+**Object search, grasping, and disposal with a mobile manipulator.**
 
-Find the instructed object in an indoor scene and complete one of two tracks:
-**V1 — Search & Grasp**, or **V2 — Search & Dispose**.
-This is an independent research benchmark built on BEHAVIOR-1K and OmniGibson.
+Find2Act-Bench v1.0.0 provides **20 single-floor scenes × 10 target categories × 3 placement seeds = 600 fixed episodes per track**, built on BEHAVIOR-1K / OmniGibson with the Galaxea R1Pro. V1 and V2 share the same layouts and task IDs.
 
-This package is a **release candidate**. Native reconstruction and two-second
-stationary-hold load checks passed for all 600 episodes: 595 retained checks and
-five diagnostic reruns. The current frozen-VLA baseline runs **V1 only** on the
-fixed 100-episode subset; V2 is paused. No complete initial-100 score is available.
-Read `release_status.json` for the available results.
-
-## Task and score
-
-- **20 single-floor scenes × 10 object categories × 3 placement seeds = 600 episodes.**
-- V1 and V2 share these exact 600 layouts and IDs; each track is scored separately.
-- Each scene has 30 episodes; seeds are 101, 202 and 303.
-- Targets: cola bottle, coffee cup, apple, banana, cracker box, tennis ball,
-  toothbrush, alarm clock, paper bag and computer mouse.
-- Robot: Galaxea R1Pro, physical grasping, 23 native controller actions at 30 Hz.
-- The initial grid-path distance to a coarse grasp pose is 5–10 m; the path from
-  that pose to a coarse bin pose is 3–8 m. These are initialization distances,
-  not an optimal manipulation-path or SPL reference.
-- At the start, the target and bin have zero instance-mask pixels in all three
-  robot cameras. Target/bin coordinates, segmentation and the scene map are
-  available to initialization/evaluation only, not to the policy.
-
-| Track | Success condition | Real wall-clock limit |
+| Track | Success | Whole-episode wall-clock limit |
 | --- | --- | --- |
-| V1 — Search & Grasp | Physically grasp the named target, lift it at least **10 cm above its initial height**, and continuously maintain the grasp and lift for **2 simulation seconds**. | **600 seconds** |
-| V2 — Search & Dispose | Put the named target fully inside the designated bin, satisfying both native OmniGibson `Inside` and full geometry containment. | **1000 seconds** |
+| **V1 — Search & Grasp** | Find the instructed object, physically grasp it, lift it at least **10 cm above its initial height**, and continuously maintain grasp and lift for **2 simulation seconds**. | **600 s** |
+| **V2 — Search & Dispose** | Put the instructed object fully inside the designated bin: native **Inside** and **full geometry containment** must both hold. | **1000 s** |
 
-Success ends the episode immediately. V2 has no extra lift, release or dwell
-requirement. Neither track needs a separate STOP action after success or imposes
-a grasp-attempt cap. STOP before success is a failure. Robot and object movement must use real actions;
-post-initialization teleportation or artificial grasp constraints are excluded.
+Success ends the episode immediately. There are no phase time limits. Scene loading is outside the timer; policy initialization, model loading/switching, inference and actions are inside it. See [rules](docs/RULES.md).
 
-The timer starts after scene loading and initial sensor validation, before
-policy initialization. Model loading, switching, inference, execution and
-in-episode recording share the track's whole-episode budget. There are no phase or
-simulation-time limits. Final video flushing and cleanup are outside the budget.
+The ten categories are cola bottle, coffee cup, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag and computer mouse. Each scene contributes 30 layouts. The initial grid path to a coarse grasp pose is 5–10 m; the coarse pick-to-bin path is 3–8 m.
 
-Each track's main score is **successful episodes / 600**. Missing episodes and execution
-errors count as failures. Report scene/category results and mean wall-clock time
-for successful episodes, together with hardware and model details. Keep V1 and
-V2 results in separate directories. The current fixed-100 V1 run provides an initial
-subset result, not the complete 600-episode score. Historical 600-second disposal
-runs retain their old protocol and are not new V1 or V2 results.
+## Successful demonstrations
 
-The legacy `easy`/`hard` names remain compatible aliases for V1/V2.
+These are **known-goal demonstrations**, using oracle navigation goals. They demonstrate physical execution on a shared benchmark task, not unknown-target search scores.
 
-The scene suite has been used during development; this version does not claim
-strict unseen-scene generalization or certify foundation-model pretraining
-exposure. Use disjoint development data, including `house_double_floor_lower`,
-for method development rather than tuning on the 600 evaluation episodes.
+| Demo | Actual wall time | Watch / download | Original-speed video |
+| --- | --- | --- | --- |
+| V1: navigate → grasp → lift → hold | **243.72 s** | [5×, 13.94 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success_5x_complete.mp4) | [1×, 69.7 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success.mp4) |
+| V2: navigate → grasp → carry → release into bin | **677.47 s** | [5× + final hold, 42.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success_5x_complete.mp4) | [1×, 197.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success.mp4) |
 
-## Install the simulator and assets
+[![V1 successful grasp](docs/images/v1_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success_5x_complete.mp4)
+[![V2 successful disposal](docs/images/v2_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success_5x_complete.mp4)
 
-Follow the [official BEHAVIOR-1K installation procedure](https://github.com/StanfordVL/BEHAVIOR-1K/blob/e24fdcd238517d9747537deed6b06caa787e0cef/setup.sh)
-and accept its asset and simulator terms. Use the tested versions:
+The corrected 5× exports retain every original video frame. V2 adds a clearly described **3-second still of the true final frame** so that the completed disposal remains visible. No separate trial or debug footage is inserted. Frozen π0.5 controls the grasp and disposal; V2 uses trained Task 1 → Task 54 conditions for this case-specific transfer. [Control details, results and reproduction](docs/DEMOS.md).
 
-- BEHAVIOR-1K / OmniGibson **3.9.3**, revision
-  `e24fdcd238517d9747537deed6b06caa787e0cef`.
-- NVIDIA Isaac Sim **6.0.1.0** and PyTorch **2.11.0**.
-- BEHAVIOR asset bundle **3.9.0** and OmniGibson robot assets **3.8.2**.
+## Current baseline results
 
-Participants install the licensed assets themselves. This package contains code
-and custom placement parameters, not meshes, textures, keys, asset maps or full
-scene snapshots. The benchmark MIT license does not replace third-party terms.
-The tested setup uses Linux and a 48 GB GPU; the complete suite has not been
-validated on a 24 GB GPU.
+The initial unknown-target-search baseline is **paused**, with the following V1 progress on the fixed 100-episode subset:
 
-From the package root, set these three paths to your installation:
+| Completed episodes | Successes | Completed-episode success rate | Failure endpoint |
+| --- | --- | --- | --- |
+| **37** | **0** | **0/37 = 0%** | 36 target-search timeouts; 1 VLA-grasp timeout |
+
+One additional episode was manually interrupted and is excluded from this progress denominator; 62 have not been attempted. This is **neither a completed 100-episode result nor a 600-episode leaderboard score**. V2 has no full unknown-target-search baseline score. The known-goal successes above are separate. [Public episode records and baseline setup](docs/BASELINE.md).
+
+All 600 layouts passed native reconstruction and a two-second stationary hold test. This establishes loadability, not completion of all 600 navigation/manipulation tasks. See [load checks](load_validation.json). The scene suite includes development-exposed scenes; this release makes no strict unseen-scene claim.
+
+## Run the benchmark
+
+Participants install the licensed simulator/assets themselves. No BEHAVIOR asset files, scene snapshots, credentials or model weights are redistributed. The core benchmark accepts your own policy; it does not require the maintainer's private custom UKGNav source.
+
+1. [Install the tested runtime and assets](docs/INSTALL.md).
+2. Reconstruct the fixed layouts from `episodes.json`.
+3. [Implement a policy, evaluate and score each track](docs/EVALUATION.md).
 
 ```bash
-export B1K_PYTHON=/path/to/behavior/environment/bin/python
+export B1K_PYTHON=/path/to/behavior-env/bin/python
 export B1K_SOURCE=/path/to/BEHAVIOR-1K
 export B1K_DATA_PATH=/path/to/data
-# data/ contains behavior-1k-assets/ and omnigibson-robot-assets/.
 "$B1K_PYTHON" -m pip install -r requirements-benchmark.txt
-```
 
-Generated simulator caches and logs use `local/runtime/`. The default derived
-cache budgets are 1024 MiB for large chunks and 128 MiB for small chunks. For
-faster loading when disk space permits, set `B1K_DERIVED_CACHE_MB=4096`.
-
-## Start with one episode
-
-Use the accepted placements in `episodes.json`; do not resample test layouts.
-The preparation command restores A/B/C positions, the robot root/joints and
-recorded furniture-placement deltas using your installed assets.
-
-This first run reconstructs only one episode, performs its two-second load test,
-runs the supplied hold-only policy, and exercises the submission scorer:
-
-```bash
-EPISODE=hotel_suite_large__cola_bottle__101
-bash scripts/behavior6_python.sh scripts/prepare_fetch_dispose.py \
-  --recipes episodes.json --scene hotel_suite_large --episodes "$EPISODE" \
-  --output local/one-task --validation-output local/one-task-load
-
-bash scripts/fetch_dispose.sh list --root local/one-task
-
-bash scripts/fetch_dispose.sh run --track V1 --root local/one-task \
-  --episode "$EPISODE" \
-  --policy scripts/fetch_dispose_example_policy.py:HoldPolicy \
-  --output results/hold-example
-
-bash scripts/behavior6_python.sh scripts/score_fetch_dispose.py \
-  --track V1 --recipes episodes.json --results results/hold-example \
-  --output submission-hold-example.json
-```
-
-The hold policy stops without solving the task. Its example submission has one
-submitted episode, 599 missing episodes and a success rate of zero; it verifies
-the interface, not grasping performance. `list` shows reconstructed local tasks.
-All 600 public task IDs are also present in `episodes.json`.
-
-Each smoke task executes two simulation seconds of real controller hold actions.
-`load_test_passed` covers saved-pose restoration, three RGB cameras/depth,
-61-dimensional proprioception, the 23-dimensional action interface, an upright
-start, initially hidden target/bin, at most 5 cm hold drift and bin-floor
-placement. Recomputed target `OnTop` is saved in `hold_layout_check` and marked
-`support_predicate_is_diagnostic=true`; it is diagnostic rather than a load-pass
-condition. The generation-time support screen remains in place. Loading does
-not establish navigation, grasping or disposal success.
-
-Use a new output directory for each run. `--resume` reuses complete scenes;
-with `--continue-on-failure`, completed failures are retained as failures. Move
-partial scene task/test folders aside before retrying interrupted preparation.
-Preparation is serial by default and checks GPU memory; separate processes do
-not isolate GPU memory.
-
-For the complete task set, use separate new directories:
-
-```bash
 bash scripts/behavior6_python.sh scripts/prepare_fetch_dispose.py \
   --recipes episodes.json --output local/tasks \
   --validation-output local/load-tests --continue-on-failure
-bash scripts/fetch_dispose.sh list --root local/tasks
-```
 
-## Run a policy
-
-Implement `Policy(config)`, `reset(observation, action_spec)` and
-`act(observation)`. Reset all episode-specific maps, memory and action buffers
-between episodes. `act` returns:
-
-```python
-{"action": action_23, "stop": False, "phase": "SEARCH TARGET"}
-```
-
-Observations contain head RGB-D, left/right wrist RGB (256×256), 61-dimensional
-proprioception, relative odometry, head-camera calibration, instruction and
-simulation time. Read controller indices and the hold action from `action_spec`.
-For chunked policies, return one buffered native action per simulation step.
-Local base adjustments are allowed.
-
-```bash
-bash scripts/fetch_dispose.sh run --track V1 --root local/tasks \
-  --episode hotel_suite_large__cola_bottle__101 \
-  --policy /path/to/agent.py:Policy --policy-config policy.json \
-  --output results/hotel_suite_large__cola_bottle__101
-```
-
-`fetch_dispose_example_policy.py:HoldPolicy` demonstrates the interface only.
-The core benchmark accepts your own policy through this interface. The optional
-organizer baseline uses custom UKGNav + frozen π0.5 and needs separately supplied
-UKGNav source/runtime, services and weights. The private custom UKGNav source is
-not bundled; this dependency does not apply to your own policy. See
-[INITIAL_BASELINE.md](INITIAL_BASELINE.md) for the fixed-100 subset and setup.
-
-## Evaluate and submit
-
-Run the same policy once on every fixed episode. Preserve successes, failures,
-action logs and videos rather than choosing the best of repeated attempts.
-
-```bash
+# Select V1 or V2; use a fresh results directory for each track/run.
+TRACK=V1
 bash scripts/behavior6_python.sh scripts/evaluate_fetch_dispose.py \
-  --track V1 --root local/tasks --policy /path/to/agent.py:Policy \
-  --policy-config policy.json --output results/V1
-
-bash scripts/behavior6_python.sh scripts/score_fetch_dispose.py \
-  --track V1 --recipes episodes.json --results results/V1 \
-  --output submission-V1.json
+  --track "$TRACK" --root local/tasks --policy /path/to/agent.py:Policy \
+  --policy-config policy.json --output "results/$TRACK"
+python scripts/score_fetch_dispose.py \
+  --track "$TRACK" --recipes episodes.json --results "results/$TRACK" \
+  --output "submission-$TRACK.json"
 ```
 
-V2 is a separate evaluation. The maintainer's current initial run leaves it paused;
-participants can explicitly select it with these commands:
+The full-track score uses **600 fixed episodes** as its denominator, including missing/unsuccessful episodes. Keep successes and failures, reset policy memory between episodes, and do not select the best of repeated attempts. Submit the scorer's JSON and method details with the repository's **F2A-Bench result** issue template. [Submission requirements](docs/EVALUATION.md#submission).
 
-```bash
-bash scripts/behavior6_python.sh scripts/evaluate_fetch_dispose.py \
-  --track V2 --root local/tasks --policy /path/to/agent.py:Policy \
-  --policy-config policy.json --output results/V2
+## Contents and license
 
-bash scripts/behavior6_python.sh scripts/score_fetch_dispose.py \
-  --track V2 --recipes episodes.json --results results/V2 \
-  --output submission-V2.json
-```
+- `episodes.json`, `scenes.json`: fixed placement recipes and the single-floor scene suite.
+- `scripts/`, `configs/`: reconstruction, policy interface, evaluation and scoring.
+- `docs/`: rules, installation, partial baseline records and demo reproduction.
+- `optional/known_goal_demo/`: optional frozen π0.5 service adapter and notices.
 
-The batch evaluator accepts `--startup-free-mib` and `--minimum-free-mib`
-(defaults: 28000 and 6000). These are adjustable engineering budgets for scene
-startup and stopping the runner's own worker, not official hardware requirements.
-Choose them from your measured scene/policy memory use. They do not change the
-600/1000-second track budget. Direct `--scene` execution does not impose these
-batch-scheduling gates.
-
-Runs save `result.json`, `steps.jsonl`, `episode.mp4`, `action_spec.json` and
-RGB/depth observations. The scorer rejects load-only results, duplicate IDs,
-protocol mismatches and inconsistent success claims. Missing tasks remain in
-the denominator.
-
-After public release, submit the track-specific submission JSON using the repository's
-**F2A-Bench result** issue template. Include policy code/version, configuration,
-checkpoint location and usage terms, training data, compute details and links to
-per-episode results. Do not upload licensed assets or `scene.json` snapshots.
-Self-reported results remain separate from organizer reruns.
+Benchmark code and custom recipes are distributed under [LICENSE](LICENSE). Third-party simulator/assets, optional runtime code and model terms remain applicable; see their upstream licenses and the optional adapter's notices.

@@ -1,0 +1,70 @@
+{
+  "release_version": "v1.0.0",
+  "scope": "known-goal demonstrations; not benchmark submission scores",
+  "episode_id": "office_bike__tennis_ball__202",
+  "same_fixed_600_layout": true,
+  "model": "VivekChandra/pi05-behavior-2026-dexterity",
+  "model_revision": "2b977b566a0da8febeb5629b8ea17ee7ea23eebd",
+  "parameters_frozen": true,
+  "post_initialization_object_pose_writes": false,
+  "ik_actions": false,
+  "custom_prompt_override": false,
+  "tracks": {
+    "V1": {
+      "success": true,
+      "wall_time_s": 243.72253285092302,
+      "wall_time_limit_s": 600,
+      "task_conditions": {
+        "grasp": {
+          "task_id": 1,
+          "name": "picking_up_trash"
+        }
+      },
+      "base_during_disposal": null,
+      "live_manipulation_inference": true,
+      "only_navigation_replayed": false,
+      "released": false,
+      "inside": false,
+      "geometry_inside": false,
+      "source_frames": 697,
+      "source_fps": 10,
+      "source_duration_s": 69.7,
+      "accelerated_fps": 50,
+      "accelerated_duration_s": 13.94,
+      "final_still_hold_s": 0,
+      "all_source_frames_retained": true,
+      "video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success.mp4",
+      "accelerated_video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success_5x_complete.mp4"
+    },
+    "V2": {
+      "success": true,
+      "wall_time_s": 677.4720019591041,
+      "wall_time_limit_s": 1000,
+      "task_conditions": {
+        "grasp": {
+          "task_id": 1,
+          "name": "picking_up_trash"
+        },
+        "dispose": {
+          "task_id": 54,
+          "name": "putting_away_toys"
+        }
+      },
+      "base_during_disposal": "native_hold",
+      "live_manipulation_inference": true,
+      "only_navigation_replayed": true,
+      "released": true,
+      "inside": true,
+      "geometry_inside": true,
+      "source_frames": 1975,
+      "source_fps": 10,
+      "source_duration_s": 197.5,
+      "accelerated_fps": 50,
+      "accelerated_duration_s": 42.5,
+      "final_still_hold_s": 3,
+      "all_source_frames_retained": true,
+      "video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success.mp4",
+      "accelerated_video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success_5x_complete.mp4"
+    }
+  }
+}

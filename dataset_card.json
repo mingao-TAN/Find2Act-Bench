@@ -30,5 +30,10 @@
     }
   },
   "layouts_shared_between_tracks": true,
-  "end_to_end_validation": "pending"
+  "end_to_end_validation": "partial V1 baseline: 0/37 completed; full 600-episode suite not yet evaluated",
+  "version": "1.0.0",
+  "protocol_version": "1.0.0",
+  "release_date": "2026-12-05",
+  "repository_url": "https://github.com/mingao-TAN/Find2Act-Bench",
+  "scene_split": "Development-exposed public scene suite; no strict unseen-scene claim"
 }

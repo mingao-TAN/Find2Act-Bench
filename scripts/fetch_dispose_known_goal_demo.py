@@ -10,6 +10,7 @@ from importlib.metadata import version
 from itertools import count
 import json
 import math
+import os
 from pathlib import Path
 import signal
 import time
@@ -26,12 +27,27 @@ from fetch_dispose_env import FetchDisposeEnv
 from fetch_dispose_ukgnav_pi05 import Policy as FrozenPolicy
 from run_fetch_dispose import validate_observation, close_simulator
 from fetch_dispose_timing import WallClockBudget, WallClockExpired
+from fetch_dispose_tracks import protocol_for_track, normalize_track, track_name
 from table_cola_demo import Navigator
 import omnigibson.utils.transform_utils as T
 
 
 class EpisodeFinished(Exception):
     pass
+
+
+def allocate_named_controller_commands(prediction, spec, native_commands):
+    """Compose the declared controller groups, rather than editing unnamed DOFs."""
+    prediction=np.asarray(prediction,np.float32)
+    if prediction.shape!=(spec['dimension'],):raise ValueError('Invalid VLA action dimension')
+    allocated=np.empty_like(prediction);covered=[]
+    for name,indices in spec['indices'].items():
+        indices=np.asarray(indices,int)
+        command=np.asarray(native_commands[name] if name in native_commands else prediction[indices],np.float32)
+        if command.shape!=indices.shape:raise ValueError('Controller command shape mismatch: '+name)
+        allocated[indices]=command;covered.extend(indices.tolist())
+    if sorted(covered)!=list(range(spec['dimension'])):raise ValueError('Controller groups must partition the action')
+    return allocated
 
 
 class Demo:
@@ -41,6 +57,7 @@ class Demo:
         self.env=self.video=self.log=self.vla=self.budget=None
         self.interrupted=False;self.phase='ENVIRONMENT INIT';self.info={}
         self.result=dict(status='loading',success=False,episode_id=Path(args.episode).name,
+            benchmark_name='Find2Act-Bench',track_name=track_name(args.track),
             mode='known_goal_demonstration',eligible_unknown_environment_score=False,
             privileged_inputs=['scene traversability map','target/bin navigation goals',
                                'native grasp/lift state for phase transition'],
@@ -48,9 +65,12 @@ class Demo:
             post_initialization_pose_writes=False,navigation={},
             runtime={x:version(x) for x in ['omnigibson','isaacsim','torch']},
             model='VivekChandra/pi05-behavior-2026-dexterity',
+            task_conditions=dict(grasp=args.grasp_instruction,dispose=args.dispose_instruction),
+            custom_prompt_override=False,
             model_revision='2b977b566a0da8febeb5629b8ea17ee7ea23eebd')
         self.result.update(timing_mode='wall_clock' if args.max_wall_seconds is not None else 'simulation',
-            wall_time_limit_s=args.max_wall_seconds,stage_time_limits_enabled=args.max_wall_seconds is None)
+            wall_time_limit_s=args.max_wall_seconds,stage_time_limits_enabled=args.max_wall_seconds is None,
+            disposal_base_controller=args.dispose_base_controller)
         save(self.out/'result.json',self.result)
 
     def step(self, action, phase, source):
@@ -58,6 +78,19 @@ class Demo:
         if self.budget:self.budget.check()
         self.phase=phase
         action=np.asarray(action,np.float32).copy()
+        action_details={}
+        if source=='frozen_pi05':
+            action_details['vla_prediction']=action.tolist()
+            owners={name:'frozen_pi05' for name in self.spec['indices']}
+            if phase=='VLA DISPOSE' and self.args.dispose_base_controller=='native_hold':
+                base_indices=self.spec['indices']['base']
+                command=self.spec['hold_action'][base_indices]
+                if not np.all((command>=self.base_command_limits[0])&(command<=self.base_command_limits[1])):
+                    raise ValueError('Native parked-base command outside controller limits')
+                action=allocate_named_controller_commands(action,self.spec,{'base':command})
+                owners['base']='native_velocity_hold'
+                source='frozen_pi05_manipulation_with_native_base_hold'
+            action_details['controller_ownership']=owners
         if source.startswith('upstream_OG_'):
             # Tune only the navigation controller's velocities through its
             # declared base command indices and native input limits.
@@ -67,17 +100,19 @@ class Demo:
             angular=min(1.,self.args.navigation_turn_scale) if precision else self.args.navigation_turn_scale
             action[indices]*=[linear,linear,angular]
             action[indices]=np.clip(action[indices],*self.base_command_limits)
-        if phase=='CARRY TO BIN' and self.args.compact_carry:
+        if phase=='CARRY TO BIN' and self.args.carry_base_control=='slew_limited':
             # Apply velocity slew limits to the navigation controller, never to
             # VLA predictions. Reduce acceleration of the held object.
             indices=self.spec['indices']['base'];old=self.last_action[indices]
             action[indices]=old+np.clip(action[indices]-old,[-.02,-.02,-.012],[.02,.02,.012])
             source+=' with_velocity_slew_limit'
-        self.obs,done,self.info=self.env.step(action)
+        with self.budget.finish_native_step() if self.budget else nullcontext():
+            self.obs,done,self.info=self.env.step(action)
         if done and self.budget:self.budget.cancel()
+        elif self.budget:self.budget.check()
         self.last_action=action.copy()
         self.log.write(json.dumps(dict(step=self.env.steps,phase=phase,action_source=source,
-            action=np.asarray(action).tolist(),**self.info))+'\n')
+            action=np.asarray(action).tolist(),**action_details,**self.info))+'\n')
         if self.env.steps%3==0 or done:
             rendered=self.env.render(self.obs,'KNOWN GOALS | '+phase)
             with self.budget.finish_artifact_write() if self.budget and not done else nullcontext():
@@ -245,6 +280,43 @@ class Demo:
         self.vla.step+=1
         return action
 
+    def aligned_carry_goal(self, goal):
+        """Known-goal navigation yaw only; arm/gripper actions still come from VLA."""
+        base,quat=self.env.robot.get_position_orientation()
+        carried=self.env.target.get_position_orientation()[0]
+        local=T.quat2mat(quat).T@(carried-base)
+        bin_position=self.env.bin.get_position_orientation()[0]
+        bearing=math.atan2(float(bin_position[1])-goal[1],float(bin_position[0])-goal[0])
+        yaw=bearing-math.atan2(float(local[1]),float(local[0]))
+        result=[goal[0],goal[1],math.atan2(math.sin(yaw),math.cos(yaw))]
+        self.result['place_navigation_alignment']=dict(original_goal=list(goal),goal=result,
+            carried_target_local=local.tolist(),controller='base navigation yaw only',
+            position_source='known target/bin state, oracle demonstration only',
+            changes_vla_actions=False)
+        return result
+
+    def start_static_disposal_prompt(self):
+        """Restart inference with a static goal sentence; keep the real episode untouched."""
+        prompt=self.args.dispose_natural_prompt
+        self.vla.stop_vla()
+        values=dict(B1K_PI05_PYTHON=str(ROOT/'scripts/pi05_prompt_python.sh'),
+                    F2A_PI05_REAL_PYTHON=os.environ.get('F2A_PI05_REAL_PYTHON',
+                        str(ROOT/'upstream/openpi-b1k/.venv/bin/python')),
+                    F2A_PI05_STATIC_PROMPT=prompt)
+        previous={name:os.environ.get(name) for name in values}
+        try:
+            os.environ.update(values)
+            self.vla.start_vla(self.obs,'picking_up_trash')
+        finally:
+            for name,value in previous.items():
+                if value is None:os.environ.pop(name,None)
+                else:os.environ[name]=value
+        self.result.update(custom_prompt_override=True,actual_disposal_prompt=prompt,
+            custom_prompt_started_step=self.env.steps)
+        self.vla.event('static_disposal_goal_prompt',actual_prompt=prompt,
+            simulator_step=self.env.steps,parameters_frozen=True,continuous_episode=True)
+        save(self.out/'result.json',self.result)
+
     def dispose_with_ik(self,arm):
         from r1pro_carry_kinematics import plan_above_receptacle
         base,quat=self.env.robot.get_position_orientation()
@@ -260,7 +332,11 @@ class Demo:
 
     def run(self):
         try:
-            self.env=FetchDisposeEnv(self.args.episode,max_seconds=600.,max_wall_seconds=self.args.max_wall_seconds)
+            from fetch_dispose_catalog import episode_protocol
+            protocol=protocol_for_track(episode_protocol(self.args.episode),self.args.track)
+            self.env=FetchDisposeEnv(self.args.episode,max_seconds=600.,max_wall_seconds=self.args.max_wall_seconds,
+                                     protocol_override=protocol)
+            save(self.out/'protocol.json',protocol)
             self.obs=self.env.observe();validate_observation(self.obs)
             self.result['loaded_pose_errors']=self.env.loaded_pose_errors()
             if max(self.result['loaded_pose_errors'].values())>1e-4:raise ValueError('Episode restore mismatch')
@@ -276,6 +352,7 @@ class Demo:
                 vla_actions_scaled=False,goal_position_tolerance_m=.005,goal_heading_tolerance_rad=.015,
                 final_approach_uses_native_velocity_gains=True)
             self.result['compact_carry']=self.args.compact_carry
+            self.result['carry_base_control']=self.args.carry_base_control
             self.result['dispose_controller']=self.args.dispose_controller
             save(self.out/'action_spec.json',
                 {k:v.tolist() if hasattr(v,'tolist') else v for k,v in spec.items()})
@@ -290,8 +367,6 @@ class Demo:
             if recipe['episode_id']!=self.env.episode['episode_id']:raise ValueError('Wrong navigation recipe')
             self.result['navigation_recipe']=str(Path(self.args.navigation_recipe).resolve())
             if self.args.max_wall_seconds is not None:
-                if self.env.evaluator.completion_mode!='target_inside':
-                    raise ValueError('The wall-clock witness requires the unchanged target_inside benchmark completion mode')
                 self.budget=WallClockBudget(self.args.max_wall_seconds)
                 self.env.wall_clock_started=self.budget.start()
                 self.result.update(wall_clock_started_monotonic=self.budget.started,
@@ -299,24 +374,63 @@ class Demo:
             save(self.out/'result.json',self.result)
             if self.args.replay_target_navigation:self.replay_target_navigation()
             else:self.navigate(recipe['coarse_pick_pose'],'NAVIGATE TO TARGET')
-            self.vla=FrozenPolicy({'output':str(self.out/'frozen_policy')})
+            self.vla=FrozenPolicy({'output':str(self.out/'frozen_policy'),
+                                  'vla_startup_free_mib':self.args.vla_startup_free_mib})
             self.vla.start_vla(self.obs,self.args.grasp_instruction)
             self.phase='VLA GRASP';grasp_start=self.env.steps
             for i in self.phase_indices(self.args.grasp_seconds):
                 self.step(self.vla_action(i),self.phase,'frozen_pi05')
-                if self.info['pick_confirmed'] and any(self.info['grasp'].values()):break
+                if ((self.args.track=='easy' or self.args.grasp_confirmation_seconds>1.)
+                        and any(self.info['grasp'].values())
+                        and self.info['lift_m']>=.12 and self.info.get('grasp_hold_seconds',0)>=1.):
+                    arm=next(k for k,v in self.info['grasp'].items() if v)
+                    q=self.obs['proprio'];hold=self.last_action.copy()
+                    hold[spec['indices']['base']]=0.
+                    hold[spec['indices']['trunk']]=q[53:57]
+                    hold[spec['indices']['arm_left']]=q[3:10]
+                    hold[spec['indices']['arm_right']]=q[28:35]
+                    hold[spec['indices']['gripper_'+arm]]=-1.
+                    while (self.info['grasp'][arm] and self.info['lift_m']>=.10
+                           and self.info.get('grasp_hold_seconds',0)<self.args.grasp_confirmation_seconds-1e-7):
+                        self.step(hold,'HOLD 2 SECONDS','native_joint_hold_after_frozen_vla_grasp')
+                    self.vla.client.reset()
+                    self.phase='VLA GRASP'
+                if (self.info['pick_confirmed'] and any(self.info['grasp'].values())
+                        and self.info.get('grasp_hold_seconds',0)+1e-7>=self.args.grasp_confirmation_seconds):break
             else:raise RuntimeError('Frozen VLA did not achieve a stable physical grasp within its budget')
             arm=next(k for k,v in self.info['grasp'].items() if v)
             self.result['grasp_summary']=dict(arm=arm,step=self.env.steps,lift_m=self.info['lift_m'],
                                       duration_s=(self.env.steps-grasp_start)*self.env.dt)
             if self.budget and self.args.dispose_controller=='lula':self.vla.stop_vla()
             if self.args.compact_carry:self.compact_carry(arm)
-            self.navigate(recipe['coarse_place_pose'],'CARRY TO BIN',carrying_arm=arm)
+            goal=recipe['coarse_place_pose']
+            if self.args.align_carry_yaw:goal=self.aligned_carry_goal(goal)
+            self.navigate(goal,'CARRY TO BIN',carrying_arm=arm)
             if not any(self.info['grasp'].values()):raise RuntimeError('Object lost during physical transport')
+            if self.args.save_bin_handoff:
+                # Save only; the live demonstration never restores this state.
+                # Any later restore is a separate placement debugging probe.
+                self.env.scene.save(json_path=str(self.out/'bin_handoff_scene.json'))
+                save(self.out/'bin_handoff_metadata.json',dict(
+                    debug_only=True,eligible_continuous_demo=False,
+                    episode_id=self.env.episode['episode_id'],step=self.env.steps,
+                    initial_target_z=self.env.initial_z,info=self.info,
+                    last_action=self.last_action.tolist(),
+                    origin=self.env.origin.tolist(),origin_yaw=self.env.origin_yaw))
             if self.args.dispose_controller=='lula':self.dispose_with_ik(arm)
-            self.vla.instruction=self.args.dispose_instruction;self.vla.client.reset()
+            if self.args.restart_vla_for_dispose:
+                self.vla.stop_vla()
+                self.vla.start_vla(self.obs,self.args.dispose_instruction)
+                self.result['disposal_server_restarted']=True
+                self.vla.event('fresh_disposal_inference_server',
+                    task=self.args.dispose_instruction,continuous_episode=True,parameters_frozen=True)
+            else:
+                self.vla.instruction=self.args.dispose_instruction;self.vla.client.reset()
             self.phase='VLA DISPOSE'
             for i in self.phase_indices(self.args.dispose_seconds):
+                if (self.args.dispose_natural_prompt and not self.result['custom_prompt_override']
+                        and i*self.env.dt>=self.args.dispose_prompt_after_sim_seconds):
+                    self.start_static_disposal_prompt()
                 self.step(self.vla_action(i),self.phase,'frozen_pi05')
             raise RuntimeError('Frozen VLA did not put the target fully inside the designated bin')
         except EpisodeFinished:pass
@@ -358,17 +472,36 @@ def main():
     parser.add_argument('--navigation-recipe',required=True)
     parser.add_argument('--replay-target-navigation',help='Optional prior steps.jsonl; replay navigation only, then use live frozen VLA grasp inference')
     parser.add_argument('--output',required=True)
+    parser.add_argument('--track',type=normalize_track,choices=['easy','hard'],default='easy',metavar='{V1,V2}')
+    parser.add_argument('--vla-startup-free-mib',type=int,default=11000)
+    parser.add_argument('--align-carry-yaw',action='store_true',help='Known-goal base yaw aligns the carried target with the bin; keeps the original goal XY and VLA actions')
     parser.add_argument('--grasp-instruction',default='sorting_bottles_cans_and_paper')
     parser.add_argument('--dispose-instruction',default='picking_up_trash')
+    parser.add_argument('--restart-vla-for-dispose',action='store_true',
+                        help='Restart only the frozen inference process for disposal; preserve the continuous physical episode')
+    parser.add_argument('--dispose-natural-prompt',help='Optional static natural-language goal, without ground-truth state/coordinates; same frozen checkpoint and normalization')
+    parser.add_argument('--save-bin-handoff',action='store_true',
+                        help='Save a native state for separate placement debugging; never restore within this demonstration')
+    parser.add_argument('--dispose-prompt-after-sim-seconds',type=float,default=20.,
+                        help='When to switch to the optional goal sentence during disposal; this does not terminate the stage')
     parser.add_argument('--grasp-seconds',type=float,default=100.)
+    parser.add_argument('--grasp-confirmation-seconds',type=float,default=None,
+                        help='Minimum physical grasp/lift dwell before native transport; no time cap on VLA grasp')
     parser.add_argument('--dispose-seconds',type=float,default=120.)
     parser.add_argument('--max-wall-seconds',type=float,
                         help='Optional single whole-episode wall budget, including navigation, VLA loading and inference; disables legacy phase/simulation limits')
     parser.add_argument('--compact-carry',action='store_true',help='Retract the VLA-grasped object with Lula IK before driving')
     parser.add_argument('--navigation-speed-scale',type=float,default=1.,help='Scale native navigation linear commands within controller limits')
     parser.add_argument('--navigation-turn-scale',type=float,default=1.,help='Scale native navigation angular commands within controller limits')
+    parser.add_argument('--carry-base-control',choices=['slew_limited','native'],default='slew_limited',
+                        help='Use the original native base follower commands or the demo velocity slew filter during transport')
     parser.add_argument('--dispose-controller',choices=['pi05','lula'],default='pi05')
+    parser.add_argument('--dispose-base-controller',choices=['frozen_pi05','native_hold'],default='frozen_pi05',
+                        help='Named controller ownership during disposal; native_hold parks base, while trunk/arms/grippers use VLA predictions unchanged')
     args=parser.parse_args()
+    if args.grasp_confirmation_seconds is None:args.grasp_confirmation_seconds=2. if args.track=='easy' else 1.
+    if args.max_wall_seconds is None:
+        args.max_wall_seconds=600. if args.track=='easy' else 1000.
     if any(not math.isfinite(v) or v<=0 for v in (args.navigation_speed_scale,args.navigation_turn_scale)):
         parser.error('Navigation velocity scales must be finite and positive')
     if args.max_wall_seconds is not None and (not math.isfinite(args.max_wall_seconds) or args.max_wall_seconds<=0):

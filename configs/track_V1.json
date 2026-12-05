@@ -1,6 +1,6 @@
 {
   "benchmark": "b1k_fetch_grasp_600_easy",
-  "protocol_version": "0.5-two-track-rc",
+  "protocol_version": "1.0.0",
   "robot": "r1pro",
   "runtime": {
     "omnigibson": "3.9.3",
@@ -127,7 +127,7 @@
   },
   "single_floor_required": true,
   "scene_floor_tolerance_m": 0.25,
-  "release_status": "release candidate; track-specific baseline in progress",
+  "release_status": "stable benchmark release; partial baseline reported separately",
   "completion_mode": "grasp_lift_hold",
   "timing_mode": "wall_clock",
   "category_selection": {

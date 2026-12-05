@@ -16,11 +16,11 @@ from run_fetch_dispose_generation import stop_child
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    run=ROOT/'benchmark_runs/fd600-diverse10-20261201'
+    run=ROOT/'local/baselines'
     parser.add_argument('--v1-output','--easy-output',dest='easy_output',
-                        default=str(run/'baseline_easy600_initial100_20261204'))
+                        default=str(run/'easy'))
     parser.add_argument('--v2-output','--hard-output',dest='hard_output',
-                        default=str(run/'baseline_hard1000_initial100_20261204'))
+                        default=str(run/'hard'))
     parser.add_argument('--tracks',nargs='+',choices=['V1','V2','easy','hard'],default=['V1'],
                         help='Tracks to run, in this order (default: V1 only; V2 requires explicit selection). easy/hard are legacy aliases.')
     parser.add_argument('--episodes',nargs='+',help='Run only these IDs from the fixed selection, in this order')

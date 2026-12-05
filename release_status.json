@@ -1,8 +1,8 @@
 {
-  "status": "release_candidate",
+  "status": "stable",
   "display_name": "Find2Act-Bench",
   "episodes": 600,
-  "protocol_version": "0.5-two-track-rc",
+  "protocol_version": "1.0.0",
   "timing_mode": "wall_clock",
   "category_count": 10,
   "layout_seeds": [
@@ -13,7 +13,6 @@
   "scenes": 20,
   "load_test_passed": 600,
   "load_test_failed": 0,
-  "end_to_end_baseline_run": false,
   "contains_upstream_assets": false,
   "contains_scene_snapshots": false,
   "optional_known_goal_demo_included": true,
@@ -28,5 +27,30 @@
       "completion_mode": "target_inside"
     }
   },
-  "repository_url": "https://github.com/mingao-TAN/find2act-bench"
+  "repository_url": "https://github.com/mingao-TAN/Find2Act-Bench",
+  "release_version": "1.0.0",
+  "release_date": "2026-12-05",
+  "release_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/tag/v1.0.0",
+  "full_suite_end_to_end_run": false,
+  "partial_baseline": {
+    "track": "V1",
+    "selected": 100,
+    "completed": 37,
+    "successes": 0,
+    "success_rate_completed": 0.0,
+    "interrupted": 1,
+    "unattempted": 62,
+    "status": "paused"
+  },
+  "known_goal_demonstrations": {
+    "V1": {
+      "success": true,
+      "wall_time_s": 243.72253285
+    },
+    "V2": {
+      "success": true,
+      "wall_time_s": 677.4720019591041
+    },
+    "eligible_unknown_environment_score": false
+  }
 }

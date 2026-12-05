@@ -2,5 +2,7 @@ local/
 results/
 data/
 upstream/
+models/
+*.mp4
 __pycache__/
 *.pyc
