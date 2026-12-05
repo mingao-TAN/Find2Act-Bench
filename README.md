@@ -1,10 +1,12 @@
 # Find2Act-Bench (F2A-Bench)
 
-**600 indoor layouts for mobile object search, grasping and disposal.**
+**Shared search-to-grasp and search-to-dispose tasks for mobile manipulators.**
 
-Find2Act-Bench defines mobile-manipulation tasks across **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds**. Both tracks share the same 600 layouts and task IDs. Release **v1.0.2** provides the Galaxea R1Pro reference implementation with benchmark protocol **1.0.0**.
+Find2Act-Bench separates **shared physical tasks**, a **RobotProfile** for each embodiment, and a **policy matched to that robot**. Its **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** provide 600 shared task layouts per track.
 
-![Find2Act-Bench schematic overview: search, navigate to a graspable pose, grasp and lift, then finish V1 with a stable hold or continue V2 through bin search, transport and disposal.](docs/images/find2act-overview.png)
+Release **v1.0.2** supplies the **Galaxea R1Pro reference implementation** under benchmark protocol **1.0.0**. The [RobotProfile development branch](https://github.com/mingao-TAN/Find2Act-Bench/tree/codex/embodiment-adapters) extends this task layer to additional embodiments.
+
+![Find2Act-Bench multi-embodiment schematic: shared V1/V2 tasks connect through RobotProfile adapters to native robot observations, actions and policies. R1Pro is the reference implementation; Fetch and custom profiles illustrate additional embodiment integration.](docs/images/find2act-overview-v2.png)
 
 ## Why we built Find2Act-Bench
 
@@ -22,22 +24,30 @@ The 600 fixed layouts and whole-episode time budgets let researchers compare how
 
 | Track | Goal | Whole-episode wall time |
 | --- | --- | --- |
-| **V1 — Search & Grasp** | Find the instructed target, physically grasp it, lift it at least **10 cm**, and continuously hold grasp and lift for **2 simulation seconds**. | **600 s** |
+| **V1 — Search & Grasp** | Find the instructed target, physically grasp it, lift it at least **10 cm above its initial height**, and continuously hold grasp and lift for **2 simulation seconds**. | **600 s** |
 | **V2 — Search & Dispose** | Put the instructed target fully inside the designated bin, satisfying native **Inside** and **full geometry containment**. | **1000 s** |
 
 Each track stops immediately on success. The timer includes policy initialization, model loading/switching, inference and actions after scene loading. [Task rules](docs/RULES.md).
 
 ## Robot embodiments
 
-The task layer defines the scene, target, bin and physical outcome. Each robot supplies its own initialization, sensors, native controllers and policy. The R1Pro implementation is the reference embodiment for the current release.
+A robot brings its own way of moving, seeing and grasping. Find2Act-Bench organizes that variation into three layers:
 
-The [multi-embodiment development branch](https://github.com/mingao-TAN/Find2Act-Bench/tree/codex/embodiment-adapters) introduces robot profiles, variable observation/action schemas and scoring grouped by embodiment, with R1Pro and Fetch configurations. [Embodiment integration guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md).
+| Layer | Role |
+| --- | --- |
+| **Shared task** | Scene, instructed target, designated bin, physical success conditions and the V1/V2 wall-clock budgets. |
+| **RobotProfile** | Robot asset, initialization, native sensors and calibration, proprioception, controller groups, action specification and grasp-state interface. |
+| **Body-appropriate policy** | Uses the profile's observations and produces actions for that robot, including local base adjustments during manipulation. |
 
-## Quickstart on a new machine
+R1Pro is the current release's reference embodiment. The [embodiment-adapters branch](https://github.com/mingao-TAN/Find2Act-Bench/tree/codex/embodiment-adapters) provides R1Pro and Fetch configurations, variable observation/action schemas and profile-grouped scoring. Its adapter/schema tests pass CPU CI; Fetch's physical simulation rollout is pending. [RobotProfile integration guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md).
+
+Report results **by RobotProfile** so that policy comparisons share the same embodiment, sensing and controller configuration. Cross-embodiment tables describe the complete robot–policy system, including its footprint, reach and sensors. The shared V1/V2 task rules and 600/1000-second budgets remain the same.
+
+## Reference quickstart: R1Pro on a new machine
 
 ### 1. Install the runtime and assets
 
-Clone the repository, then follow [the installation guide](docs/INSTALL.md) to prepare the tested BEHAVIOR-1K / OmniGibson environment and obtain the official assets.
+Clone the repository, then follow [the installation guide](docs/INSTALL.md) to prepare the R1Pro reference runtime and official BEHAVIOR-1K / OmniGibson assets.
 
 ```bash
 git clone --branch v1.0.2 --depth 1 https://github.com/mingao-TAN/Find2Act-Bench.git
@@ -68,9 +78,11 @@ Open `results/hold-example/episode.mp4` and `result.json` to inspect the rollout
 
 ## Evaluate your policy
 
-Implement `Policy(config)`, `reset(observation, action_spec)` and `act(observation)`. The policy receives head RGB-D, both wrist RGB images, proprioception, relative odometry, camera calibration and the instruction, and returns a native 23-dimensional action at each step.
+Implement `Policy(config)`, `reset(observation, action_spec)` and `act(observation)`. In the **R1Pro reference profile**, observations include head RGB-D, both wrist RGB images, **61-dimensional proprioception**, relative odometry, calibration and the instruction; each step uses a **23-dimensional native action**.
 
-Reconstruct all layouts and select a track:
+Additional embodiments use the sensors, proprioception and native action specification supplied by their RobotProfile. Pair each profile with a policy that understands that body's observation and control interfaces.
+
+For the R1Pro reference run, reconstruct all layouts and select a track:
 
 ```bash
 bash scripts/behavior6_python.sh scripts/prepare_fetch_dispose.py \
@@ -87,7 +99,7 @@ bash scripts/behavior6_python.sh scripts/evaluate_fetch_dispose.py \
   --output "submission-$TRACK.json"
 ```
 
-Each full-track score is **successful episodes / 600**. Submit the generated JSON and your policy command through the repository's **F2A-Bench result** issue template. [Policy interface and submission guide](docs/EVALUATION.md).
+Each full-track score is **successful episodes / 600**. Compare and submit results within the chosen RobotProfile; the embodiment-adapters scorer includes the profile identity for multi-embodiment runs. Submit the generated JSON and your policy command through the repository's **F2A-Bench result** issue template. [Policy interface and submission guide](docs/EVALUATION.md).
 
 ## Frozen π0.5 demonstrations
 
@@ -105,7 +117,7 @@ V2 uses trained Task 1 for grasping and Task 54 for disposal, with named base pa
 
 ## Dataset and files
 
-The targets are cola bottle, coffee cup, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag and computer mouse. Each scene has 30 episodes with seeds 101/202/303. Initial grid paths span 5–10 m to a coarse grasp goal and 3–8 m from pick to bin.
+The targets are cola bottle, coffee cup, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag and computer mouse. Each scene has 30 episodes with seeds 101/202/303. The R1Pro reference recipes use initial grid paths of 5–10 m to a coarse grasp goal and 3–8 m from pick to bin. Additional profiles retain the shared object/bin layouts and report their own path measurements.
 
 - `episodes.json`, `scenes.json`: fixed recipes and the single-floor scene suite.
 - `scripts/`, `configs/`: reconstruction, policy interface, evaluation and scoring.

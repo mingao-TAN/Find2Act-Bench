@@ -1,0 +1,45 @@
+Built-in image_gen workflow — multi-embodiment overview update
+
+INITIAL REDESIGN
+
+Use case: infographic-diagram edit.
+Edit target: the supplied Find2Act-Bench overview image.
+Redesign it into a polished MULTI-EMBODIMENT benchmark overview for a GitHub README. Preserve the title, white background, navy typography, blue/teal/orange visual identity, attractive isometric scientific illustration style and accurate task rules. Reorganize the composition substantially into THREE clearly separated horizontal layers. The embodiment-adaptation layer must be a major visual centerpiece, rather than showing one robot as the whole benchmark. Wide landscape, high resolution, generous whitespace and very readable English.
+
+Exact title: "Find2Act-Bench".
+Exact subtitle: "Shared tasks. Multiple robot embodiments."
+Dataset ribbon: "20 single-floor scenes × 10 categories × 3 seeds = 600 shared layouts".
+
+LAYER 1, heading "Shared task layer":
+A compact left-to-right shared flow with small isometric household/table/gripper illustrations:
+"Search" → "Approach a graspable pose" → "Grasp & lift".
+The approach illustration includes a ground-plane position/heading arc and a reachable-workspace cue. Use a neutral small mobile-manipulation illustration or object/action icons here; avoid repeating a dominant R1Pro in every task panel.
+Then fork the flow into two outcome cards:
+Teal card: "V1 — Search & Grasp"; "Lift ≥10 cm"; "Hold grasp + lift for 2 s (sim)"; "600 s wall time".
+Orange card: "V2 — Search & Dispose"; "Find bin → Carry → Place inside"; "1000 s wall time"; "Inside + full containment".
+V1 ends after the stable lift. V2 continues to the designated bin. The bottle inside the bin must be fully below the rim.
+
+LAYER 2, heading "Embodiment adaptation":
+Make three equally sized robot cards, clearly showing DIFFERENT body structures:
+- Card "R1Pro" with a prominent small badge "Reference implementation". A white-and-black compact wheeled mobile manipulator with TWO articulated arms and two-finger grippers, using the original image's robot styling.
+- Card "Fetch" with a badge "Adapter profile". A DISTINCT SINGLE-ARM mobile manipulator: one articulated arm on a vertical torso/lift column, a horizontal sensor head, rounded wheeled base. It must have exactly ONE arm, not two.
+- Card "Your robot" with a badge "Custom profile". An attractive generic alternate mobile-manipulator silhouette plus a connector/plus symbol. This denotes extension through an adapter, not a tested model or success result.
+Connect the cards through one shared adapter bar containing the exact text:
+"Initialization • Cameras • Proprioception • Native control • Grasp feedback".
+Show that each body keeps its OWN observations and actions; do not show one fixed action vector or one fixed camera count applying to all bodies.
+A short label: "Native observations & actions".
+
+LAYER 3, heading "Policy execution & evaluation":
+Two concise policy boxes, "Navigation + manipulation" and "Whole-body policy", linked with the body-adapter layer via observations/actions arrows. They represent embodiment-appropriate policies, not one checkpoint reused unchanged across every robot.
+A shared evaluation box: "V1 / V2 outcomes" and "Scores grouped by robot profile".
+Footer: "Local base adjustments allowed" and "Schematic overview".
+
+Keep only the specified essential text. The existing ten-object icon strip may be retained in a slim bottom ribbon if it fits without crowding. Robot-profile cards and the three-layer concept take priority.
+This illustration communicates an extensible architecture: R1Pro is the reference implementation, Fetch is an adapter profile, and custom bodies connect through their own model/controller adapter. Do not label every robot as tested or validated, do not depict a universal pretrained VLA or include success rates. Preserve task counts and time limits exactly. No human hands, no humanoid legs on the two wheeled named robots, no watermarks, no extra logos, no dense paragraphs.
+
+FINAL TARGETED EDIT
+
+Edit the supplied Find2Act-Bench multi-embodiment infographic with ONLY these two precise adjustments:
+1. In the upper "Search" scene, replace the small blue-outlined pill currently reading "5–10 m" with the exact word "Start". Keep the pill, location, dotted route and scene intact.
+2. Between the shared adapter bar ("Initialization • Cameras • Proprioception • Native control • Grasp feedback") and each of the two policy boxes below, make the blue interface connector a BIDIRECTIONAL arrow (up and down), representing observations flowing to the policy and native commands returning to the robot. Keep the text "Native observations & actions" unchanged.
+Preserve every other element, all typography and exact wording, the three-layer layout, the R1Pro "Reference implementation" badge, Fetch "Adapter profile" badge, "Your robot" custom profile, task/rules/time labels, all ten category icons, colors, aspect ratio and illustration quality. Do not add any new labels or performance claims. Keep the existing white background.
