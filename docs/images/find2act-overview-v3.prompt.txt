@@ -1,0 +1,49 @@
+# Generation mode: built-in imagegen edit
+
+# Abstract multi-embodiment redesign
+Use case: infographic-diagram edit.
+Edit target: the supplied Find2Act-Bench overview.
+Redesign this figure to communicate MULTI-EMBODIMENT ADAPTATION FOR COMPLETING SHARED TASKS, using abstract interfaces and task/action icons. The named robot drawings are inaccurate and must be completely removed.
+
+Hard requirements:
+- NO specific robot names or brands anywhere. Remove "R1Pro", "Fetch", "Reference implementation", "Adapter profile" model badges and all recognizable machine/body renderings.
+- NO complete robots, humanoid bodies, wheeled chassis, robot faces or manufacturer-like silhouettes ANYWHERE, including the task examples at the top.
+- Use only abstract sensor/joint/controller interface glyphs for embodiments. These should look like schematic modules, not depictions of real hardware.
+- Preserve the polished white-background scientific infographic style, navy typography, blue/teal/orange palette, readable English and wide landscape aspect ratio.
+
+Exact title: "Find2Act-Bench".
+Exact subtitle: "Multiple embodiments. Shared tasks."
+Dataset ribbon: "20 single-floor scenes × 10 categories × 3 seeds = 600 shared layouts".
+
+Keep THREE visual layers:
+
+TOP — "Shared task layer":
+A clear compact workflow: "Search" → "Approach a graspable pose" → "Grasp & lift".
+Search illustration: a small isometric indoor room, table, bottle and route from a simple "Start" location marker. No robot body.
+Approach illustration: table/bottle plus a floor-plane position/heading marker, reachability arc and camera field-of-view cone. No robot body.
+Grasp illustration: an isolated generic two-finger grasp ICON holding a bottle, with a lift arrow. It is an abstract action symbol, not a named robot or a complete robotic arm.
+Fork to two task cards:
+"V1 — Search & Grasp": "Lift ≥10 cm", "Hold grasp + lift for 2 s (sim)", "600 s wall time".
+"V2 — Search & Dispose": "Find bin → Carry → Place inside", "1000 s wall time", "Inside + full containment".
+Use object, gripper, clock and bin icons instead of robots in both outcome cards. Show the object completely inside the designated bin. V1 ends after stable lift; V2 continues to bin transport/disposal.
+
+MIDDLE — "Multi-embodiment adaptation":
+Three equal abstract interface cards labeled exactly:
+"Embodiment A", "Embodiment B", "Custom embodiment".
+Inside each card use a clean non-anthropomorphic network of camera/sensor glyphs, joint-state/vector glyphs, and actuator/controller glyphs. Vary their arrangement and quantity to express different observation and action structures. No actual body silhouette. Each card has short labels "Native observations" and "Native actions".
+These connect to a common bar labeled "RobotProfile / Adapter".
+Below or inside this bar use: "Initialization • Sensors • Proprioception • Native control • Grasp feedback".
+Make this layer visually central. It explains that each embodiment keeps its own native interface and connects to the shared task framework.
+
+BOTTOM — "Policy execution & evaluation":
+Bidirectional interface arrows connect the adapter to policy boxes, labeled "Observations ↔ Actions".
+Two policy choices: "Navigation + manipulation" and "Whole-body policy".
+Both lead to a shared result box: "V1 / V2 outcomes" and "Scores grouped by embodiment".
+The policies are matched to each body's native interfaces; do not depict a universal pretrained checkpoint.
+
+A slim bottom strip can retain the ten object icons from the reference (bottle, mug, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag, mouse) if it fits. Footer: "Local base adjustments allowed" and "Schematic overview".
+Prioritize readable hierarchy and the multi-embodiment adapter concept over decorative detail. Keep all text accurate and avoid dense paragraphs, additional model names, performance claims, watermarks or logos.
+
+# Targeted containment edit
+undefined
+

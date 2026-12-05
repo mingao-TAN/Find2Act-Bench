@@ -4,9 +4,9 @@
 
 Find2Act-Bench separates **shared physical tasks**, a **RobotProfile** for each embodiment, and a **policy matched to that robot**. Its **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** provide 600 shared task layouts per track.
 
-Release **v1.0.2** supplies the **Galaxea R1Pro reference implementation** under benchmark protocol **1.0.0**. The [RobotProfile development branch](https://github.com/mingao-TAN/Find2Act-Bench/tree/codex/embodiment-adapters) extends this task layer to additional embodiments.
+Release **v1.0.2** provides a [reference implementation](docs/INSTALL.md) under benchmark protocol **1.0.0**. The [RobotProfile adapter interface](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md) connects the shared tasks to each embodiment's native sensing and control.
 
-![Find2Act-Bench multi-embodiment schematic: shared V1/V2 tasks connect through RobotProfile adapters to native robot observations, actions and policies. R1Pro is the reference implementation; Fetch and custom profiles illustrate additional embodiment integration.](docs/images/find2act-overview-v2.png)
+![Find2Act-Bench overview: multiple embodiments connect native observations and actions through RobotProfile adapters to complete shared search, grasp and disposal tasks.](docs/images/find2act-overview-v3.png)
 
 ## Why we built Find2Act-Bench
 
@@ -31,15 +31,17 @@ Each track stops immediately on success. The timer includes policy initializatio
 
 ## Robot embodiments
 
-A robot brings its own way of moving, seeing and grasping. Find2Act-Bench organizes that variation into three layers:
+The same household task can be carried out by platforms with different ways of moving, seeing and grasping. Find2Act-Bench connects those platforms through a common task layer and a profile for each embodiment:
 
 | Layer | Role |
 | --- | --- |
 | **Shared task** | Scene, instructed target, designated bin, physical success conditions and the V1/V2 wall-clock budgets. |
-| **RobotProfile** | Robot asset, initialization, native sensors and calibration, proprioception, controller groups, action specification and grasp-state interface. |
-| **Body-appropriate policy** | Uses the profile's observations and produces actions for that robot, including local base adjustments during manipulation. |
+| **RobotProfile** | Initialization and grasp feedback, **native observations** from the available sensors, and **native actions** through the platform's controller groups. |
+| **Body-appropriate policy** | Maps native observations to native actions, using modular navigation/manipulation or a whole-body policy. |
 
-R1Pro is the current release's reference embodiment. The [embodiment-adapters branch](https://github.com/mingao-TAN/Find2Act-Bench/tree/codex/embodiment-adapters) provides R1Pro and Fetch configurations, variable observation/action schemas and profile-grouped scoring. Its adapter/schema tests pass CPU CI; Fetch's physical simulation rollout is pending. [RobotProfile integration guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md).
+**Embodiment A, Embodiment B and a custom platform** each provide their own profile. Cameras, calibration, proprioception and action dimensions belong to that profile; the task goal stays shared. Local base adjustments remain part of manipulation.
+
+Start with the [reference implementation](docs/INSTALL.md), then use the [RobotProfile integration guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md) to connect another platform. The [adapter development branch](https://github.com/mingao-TAN/Find2Act-Bench/tree/codex/embodiment-adapters) contains the profile configurations, variable observation/action interfaces and profile-grouped scoring.
 
 Report results **by RobotProfile** so that policy comparisons share the same embodiment, sensing and controller configuration. Cross-embodiment tables describe the complete robot–policy system, including its footprint, reach and sensors. The shared V1/V2 task rules and 600/1000-second budgets remain the same.
 
@@ -117,7 +119,7 @@ V2 uses trained Task 1 for grasping and Task 54 for disposal, with named base pa
 
 ## Dataset and files
 
-The targets are cola bottle, coffee cup, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag and computer mouse. Each scene has 30 episodes with seeds 101/202/303. The R1Pro reference recipes use initial grid paths of 5–10 m to a coarse grasp goal and 3–8 m from pick to bin. Additional profiles retain the shared object/bin layouts and report their own path measurements.
+The targets are cola bottle, coffee cup, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag and computer mouse. Each scene has 30 episodes with seeds 101/202/303. The reference recipes use initial grid paths of 5–10 m to a coarse grasp goal and 3–8 m from pick to bin. Additional profiles retain the shared object/bin layouts and report their own path measurements.
 
 - `episodes.json`, `scenes.json`: fixed recipes and the single-floor scene suite.
 - `scripts/`, `configs/`: reconstruction, policy interface, evaluation and scoring.
