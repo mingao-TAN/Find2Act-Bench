@@ -6,7 +6,7 @@ Find2Act-Bench separates **shared physical tasks**, a **RobotProfile** for each 
 
 Release **v1.0.2** provides a [reference implementation](docs/INSTALL.md) under benchmark protocol **1.0.0**. The [RobotProfile adapter interface](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md) connects the shared tasks to each embodiment's native sensing and control.
 
-![Find2Act-Bench overview: multiple embodiments connect native observations and actions through RobotProfile adapters to complete shared search, grasp and disposal tasks.](docs/images/find2act-overview-v3.png)
+![Find2Act-Bench overview: generic robot illustrations show different embodiments using RobotProfile adapters to complete shared search, grasp and disposal tasks.](docs/images/find2act-overview-v4.png)
 
 ## Why we built Find2Act-Bench
 
