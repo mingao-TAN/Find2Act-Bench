@@ -6,7 +6,7 @@ Find2Act-Bench separates **shared physical tasks**, a **RobotProfile** for each 
 
 Release **v1.0.2** provides a [reference implementation](docs/INSTALL.md) under benchmark protocol **1.0.0**. The [RobotProfile adapter interface](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md) connects the shared tasks to each embodiment's native sensing and control.
 
-![Find2Act-Bench overview: generic robot illustrations show different embodiments using RobotProfile adapters to complete shared search, grasp and disposal tasks.](docs/images/find2act-overview-v4.png)
+![Find2Act-Bench task workflow: search, approach a graspable pose and lift, with V1/V2 outcomes and multi-embodiment task design.](docs/images/find2act-overview-v5.png)
 
 ## Why we built Find2Act-Bench
 
@@ -39,7 +39,7 @@ The same household task can be carried out by platforms with different ways of m
 | **RobotProfile** | Initialization and grasp feedback, **native observations** from the available sensors, and **native actions** through the platform's controller groups. |
 | **Body-appropriate policy** | Maps native observations to native actions, using modular navigation/manipulation or a whole-body policy. |
 
-**Embodiment A, Embodiment B and a custom platform** each provide their own profile. Cameras, calibration, proprioception and action dimensions belong to that profile; the task goal stays shared. Local base adjustments remain part of manipulation.
+Each robot connects to the shared tasks through its own RobotProfile. Cameras, calibration, proprioception and action dimensions belong to that profile; the task goal stays shared. Local base adjustments remain part of manipulation.
 
 Start with the [reference implementation](docs/INSTALL.md), then use the [RobotProfile integration guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/codex/embodiment-adapters/docs/EMBODIMENTS.md) to connect another platform. The [adapter development branch](https://github.com/mingao-TAN/Find2Act-Bench/tree/codex/embodiment-adapters) contains the profile configurations, variable observation/action interfaces and profile-grouped scoring.
 
