@@ -31,7 +31,6 @@
   "release_version": "1.0.1",
   "release_date": "2026-12-05",
   "release_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/tag/v1.0.1",
-  "full_suite_end_to_end_run": false,
   "known_goal_demonstrations": {
     "V1": {
       "success": true,
@@ -42,5 +41,8 @@
       "wall_time_s": 677.4720019591041
     },
     "eligible_unknown_environment_score": false
-  }
+  },
+  "load_check_scope": "Native reconstruction and two-second stationary controller hold",
+  "reproduction_guide": "docs/INSTALL.md",
+  "reference_torch_build": "2.11.0+cu130"
 }

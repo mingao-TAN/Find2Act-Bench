@@ -1,69 +1,95 @@
 # Find2Act-Bench (F2A-Bench)
 
-**Object search, grasping, and disposal with a mobile manipulator.**
+**600 indoor layouts for mobile object search, grasping and disposal.**
 
-Find2Act-Bench v1.0.1 (benchmark protocol 1.0.0) provides **20 single-floor scenes × 10 target categories × 3 placement seeds = 600 fixed episodes per track**, built on BEHAVIOR-1K / OmniGibson with the Galaxea R1Pro. V1 and V2 share the same layouts and task IDs.
+Find2Act-Bench combines **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** with the Galaxea R1Pro. Both tracks share the same 600 layouts and task IDs. Release **v1.0.1** uses benchmark protocol **1.0.0**.
 
-| Track | Success | Whole-episode wall-clock limit |
+| Track | Goal | Whole-episode wall time |
 | --- | --- | --- |
-| **V1 — Search & Grasp** | Find the instructed object, physically grasp it, lift it at least **10 cm above its initial height**, and continuously maintain grasp and lift for **2 simulation seconds**. | **600 s** |
-| **V2 — Search & Dispose** | Put the instructed object fully inside the designated bin: native **Inside** and **full geometry containment** must both hold. | **1000 s** |
+| **V1 — Search & Grasp** | Find the instructed target, physically grasp it, lift it at least **10 cm**, and continuously hold grasp and lift for **2 simulation seconds**. | **600 s** |
+| **V2 — Search & Dispose** | Put the instructed target fully inside the designated bin, satisfying native **Inside** and **full geometry containment**. | **1000 s** |
 
-Success ends the episode immediately. There are no phase time limits. Scene loading is outside the timer; policy initialization, model loading/switching, inference and actions are inside it. See [rules](docs/RULES.md).
+Each track stops immediately on success. The timer includes policy initialization, model loading/switching, inference and actions after scene loading. [Task rules](docs/RULES.md).
 
-The ten categories are cola bottle, coffee cup, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag and computer mouse. Each scene contributes 30 layouts. The initial grid path to a coarse grasp pose is 5–10 m; the coarse pick-to-bin path is 3–8 m.
+## Quickstart on a new machine
 
-## Successful demonstrations
+### 1. Install the runtime and assets
 
-These are **known-goal demonstrations**, using oracle navigation goals. They demonstrate physical execution on a shared benchmark task, not unknown-target search scores.
-
-| Demo | Actual wall time | Watch / download | Original-speed video |
-| --- | --- | --- | --- |
-| V1: navigate → grasp → lift → hold | **243.72 s** | [5×, 13.94 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) | [1×, 69.7 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) |
-| V2: navigate → grasp → carry → release into bin | **677.47 s** | [5× + final hold, 42.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) | [1×, 197.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) |
-
-[![V1 successful grasp](docs/images/v1_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4)
-[![V2 successful disposal](docs/images/v2_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4)
-
-The corrected 5× exports retain every original video frame. V2 adds a clearly described **3-second still of the true final frame** so that the completed disposal remains visible. No separate trial or debug footage is inserted. Frozen π0.5 controls the grasp and disposal; V2 uses trained Task 1 → Task 54 conditions for this case-specific transfer. [Control details, results and reproduction](docs/DEMOS.md).
-
-All 600 layouts passed native reconstruction and a two-second stationary hold test. This establishes loadability, not completion of all 600 navigation/manipulation tasks. See [load checks](load_validation.json). The scene suite includes development-exposed scenes; this release makes no strict unseen-scene claim.
-
-## Run the benchmark
-
-Participants install the licensed simulator/assets themselves. No BEHAVIOR asset files, scene snapshots, credentials or model weights are redistributed. The core benchmark accepts your own policy; it does not require the maintainer's private custom UKGNav source.
-
-1. [Install the tested runtime and assets](docs/INSTALL.md).
-2. Reconstruct the fixed layouts from `episodes.json`.
-3. [Implement a policy, evaluate and score each track](docs/EVALUATION.md).
+Clone the repository, then follow [the installation guide](docs/INSTALL.md) to prepare the tested BEHAVIOR-1K / OmniGibson environment and obtain the official assets.
 
 ```bash
+git clone --branch v1.0.1 --depth 1 https://github.com/mingao-TAN/Find2Act-Bench.git
+cd Find2Act-Bench
+
 export B1K_PYTHON=/path/to/behavior-env/bin/python
 export B1K_SOURCE=/path/to/BEHAVIOR-1K
 export B1K_DATA_PATH=/path/to/data
 "$B1K_PYTHON" -m pip install -r requirements-benchmark.txt
+```
 
+### 2. Reconstruct and run one episode
+
+This creates the selected layout from the public recipe and runs the supplied controller-hold example to exercise images, observations and actions.
+
+```bash
+EPISODE=hotel_suite_large__cola_bottle__101
+bash scripts/behavior6_python.sh scripts/prepare_fetch_dispose.py \
+  --recipes episodes.json --scene hotel_suite_large --episodes "$EPISODE" \
+  --output local/one-task --validation-output local/one-task-load
+
+bash scripts/fetch_dispose.sh run --track V1 --root local/one-task \
+  --episode "$EPISODE" --policy scripts/fetch_dispose_example_policy.py:HoldPolicy \
+  --output results/hold-example
+```
+
+Open `results/hold-example/episode.mp4` and `result.json` to inspect the rollout. Continue with [your own policy](docs/EVALUATION.md) or [the frozen π0.5 demos](docs/DEMOS.md).
+
+## Evaluate your policy
+
+Implement `Policy(config)`, `reset(observation, action_spec)` and `act(observation)`. The policy receives head RGB-D, both wrist RGB images, proprioception, relative odometry, camera calibration and the instruction, and returns a native 23-dimensional action at each step.
+
+Reconstruct all layouts and select a track:
+
+```bash
 bash scripts/behavior6_python.sh scripts/prepare_fetch_dispose.py \
   --recipes episodes.json --output local/tasks \
   --validation-output local/load-tests --continue-on-failure
 
-# Select V1 or V2; use a fresh results directory for each track/run.
-TRACK=V1
+TRACK=V1  # Set V2 for Search & Dispose.
 bash scripts/behavior6_python.sh scripts/evaluate_fetch_dispose.py \
   --track "$TRACK" --root local/tasks --policy /path/to/agent.py:Policy \
   --policy-config policy.json --output "results/$TRACK"
-python scripts/score_fetch_dispose.py \
+
+"$B1K_PYTHON" scripts/score_fetch_dispose.py \
   --track "$TRACK" --recipes episodes.json --results "results/$TRACK" \
   --output "submission-$TRACK.json"
 ```
 
-The full-track score uses **600 fixed episodes** as its denominator, including missing/unsuccessful episodes. Keep successes and failures, reset policy memory between episodes, and do not select the best of repeated attempts. Submit the scorer's JSON and method details with the repository's **F2A-Bench result** issue template. [Submission requirements](docs/EVALUATION.md#submission).
+Each full-track score is **successful episodes / 600**. Submit the generated JSON and your policy command through the repository's **F2A-Bench result** issue template. [Policy interface and submission guide](docs/EVALUATION.md).
 
-## Contents and license
+## Frozen π0.5 demonstrations
 
-- `episodes.json`, `scenes.json`: fixed placement recipes and the single-floor scene suite.
+The released videos show the shared `office_bike__tennis_ball__202` task in **known-goal navigation mode**. Both runs execute physical base and manipulation actions in one continuous simulation episode.
+
+| Demo | Actual wall time | 5× video | Original-speed video |
+| --- | --- | --- | --- |
+| V1: navigate → grasp → lift → hold | **243.72 s** | [13.94 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) | [69.7 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) |
+| V2: navigate → grasp → carry → release into bin | **677.47 s** | [42.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) | [197.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) |
+
+[![V1 successful grasp](docs/images/v1_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4)
+[![V2 successful disposal](docs/images/v2_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4)
+
+V2 uses trained Task 1 for grasping and Task 54 for disposal, with named base parking during disposal. The 5× exports retain every original source frame; V2 includes a 3-second final still to show the completed entry. [Reproduce these runs on your machine](docs/DEMOS.md).
+
+## Dataset and files
+
+The targets are cola bottle, coffee cup, apple, banana, cracker box, tennis ball, toothbrush, alarm clock, paper bag and computer mouse. Each scene has 30 episodes with seeds 101/202/303. Initial grid paths span 5–10 m to a coarse grasp goal and 3–8 m from pick to bin.
+
+- `episodes.json`, `scenes.json`: fixed recipes and the single-floor scene suite.
 - `scripts/`, `configs/`: reconstruction, policy interface, evaluation and scoring.
-- `docs/`: rules, installation, evaluation and demo reproduction.
-- `optional/known_goal_demo/`: optional frozen π0.5 service adapter and notices.
+- `docs/`: installation, task rules and reproducible commands.
+- `optional/known_goal_demo/`: frozen π0.5 runtime setup and notices.
 
-Benchmark code and custom recipes are distributed under [LICENSE](LICENSE). Third-party simulator/assets, optional runtime code and model terms remain applicable; see their upstream licenses and the optional adapter's notices.
+Native reconstruction and stationary-hold results for all 600 layouts are provided in [load_validation.json](load_validation.json). The released demonstrations document execution on the tennis-ball layout. The public scene suite includes scenes used during development.
+
+Code and custom recipes use [LICENSE](LICENSE). Install the official simulator/assets and optional model dependencies under their respective upstream terms.

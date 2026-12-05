@@ -1,62 +1,73 @@
-# Policy interface, evaluation and submission
+# Connect a policy, evaluate and submit
 
-## Policy interface
+After [installing the runtime](INSTALL.md) and preparing `local/tasks`, use the same entrypoints on your device for V1 and V2. Select the track, run your policy, and produce a submission JSON with the scorer.
 
-Implement `Policy(config)`, `reset(observation, action_spec)` and `act(observation)`. Reset episode-specific maps, memory and action chunks in `reset`. Return one native action per simulation step:
+## 1. Implement the policy interface
+
+Start from [`fetch_dispose_example_policy.py`](../scripts/fetch_dispose_example_policy.py). Implement:
 
 ```python
-{"action": action_23, "stop": False, "phase": "SEARCH TARGET"}
+class Policy:
+    def __init__(self, config):
+        ...
+
+    def reset(self, observation, action_spec):
+        # Initialize this episode's memory, maps and action chunks.
+        ...
+
+    def act(self, observation):
+        return {"action": action_23, "stop": False, "phase": "SEARCH TARGET"}
 ```
 
-The optional `phase` is a diagnostic label, not a stage budget. The evaluator determines success from simulator state. Calling STOP before success ends in failure. Buffered VLA/action-chunk policies should emit one action from the chunk at a time.
+`observation` provides head RGB-D, left/right wrist RGB, 61-dimensional proprioception, relative odometry, head-camera calibration and the instruction. `action_spec` supplies the named controller groups, action dimensions and native hold action. Return one 23-dimensional native action at each simulation step. For a chunked VLA, buffer the predicted chunk and emit one action per step.
 
-Test one task with a fresh directory:
+The evaluator uses simulator state to detect task completion. `stop=True` requests episode termination; `phase` labels the video and logs. V1 and V2 share a continuous whole-episode wall-clock budget covering policy initialization, model loads/switches, inference and execution.
+
+## 2. Run a single task
+
+Set your paths in the device's shell configuration from the installation guide. In this example, `agent.py` defines `Policy`, and `policy.json` contains its configuration.
 
 ```bash
 bash scripts/fetch_dispose.sh run --track V1 --root local/tasks \
   --episode hotel_suite_large__cola_bottle__101 \
-  --policy /path/to/agent.py:Policy --policy-config policy.json \
+  --policy /absolute/path/to/agent.py:Policy \
+  --policy-config /absolute/path/to/policy.json \
   --output results/one-task-V1
 ```
 
-Use `--track V2` for disposal. `easy`/`hard` remain compatible aliases; public names are V1/V2.
+Use `--track V2` for disposal. The public track names are V1 and V2; `easy` and `hard` remain compatibility aliases. Each run writes `result.json`, `steps.jsonl`, `episode.mp4`, the action schema and observation recordings. Use these outputs to inspect the policy's navigation, grasping and disposal behavior.
 
-## Full V1 evaluation
+For the included frozen π0.5 workflow, follow [the V1/V2 demo commands](DEMOS.md).
 
-```bash
-bash scripts/behavior6_python.sh scripts/evaluate_fetch_dispose.py \
-  --track V1 --root local/tasks --policy /path/to/agent.py:Policy \
-  --policy-config policy.json --output results/V1
-python scripts/score_fetch_dispose.py \
-  --track V1 --recipes episodes.json --results results/V1 \
-  --output submission-V1.json
-```
+## 3. Evaluate and score a complete track
 
-## Full V2 evaluation
+Choose V1 or V2 and a fresh results directory:
 
 ```bash
+TRACK=V1
 bash scripts/behavior6_python.sh scripts/evaluate_fetch_dispose.py \
-  --track V2 --root local/tasks --policy /path/to/agent.py:Policy \
-  --policy-config policy.json --output results/V2
-python scripts/score_fetch_dispose.py \
-  --track V2 --recipes episodes.json --results results/V2 \
-  --output submission-V2.json
+  --track "$TRACK" --root local/tasks \
+  --policy /absolute/path/to/agent.py:Policy \
+  --policy-config /absolute/path/to/policy.json \
+  --output "results/$TRACK"
+
+"$B1K_PYTHON" scripts/score_fetch_dispose.py \
+  --track "$TRACK" --recipes episodes.json --results "results/$TRACK" \
+  --output "submission-$TRACK.json"
 ```
 
-The batch evaluator reuses a scene between its fixed episodes. `--startup-free-mib` and `--minimum-free-mib` are adjustable scheduling settings, not benchmark hardware requirements or changes to the 600/1000-second rule. Choose them for the measured memory use of your runtime/policy.
+Repeat with `TRACK=V2` to obtain its separate submission. The evaluator reuses each loaded scene for its fixed tasks. `--startup-free-mib` and `--minimum-free-mib` configure batch scheduling for your GPU/policy memory use.
 
-The scorer uses the fixed recipe list as its denominator. Missing/interrupted episodes remain missing/non-successful in a full 600-task submission. Load-only or known-goal results are not policy submissions. Duplicate IDs, mismatched protocols/timing and inconsistent success predicates are rejected.
+The scorer reports results against the 600 fixed episode IDs. Keep all outcomes in the results directory; missing/interrupted episodes contribute no successes to that denominator. The scorer checks task IDs, track/timing consistency and the successful completion predicates. Known-goal demonstrations are displayed separately from unknown-target-search submissions.
 
-Outputs include `result.json`, `steps.jsonl`, `episode.mp4`, the action schema and observation recordings. Keep failures and errors.
+## 4. Share the result
 
-## Submission
+Open an **F2A-Bench result** issue and attach one scorer-produced JSON per track. Provide the files another researcher needs to run your method on their device:
 
-Open an **F2A-Bench result** issue with one scorer-produced submission JSON per track. Include:
+- policy repository/version, configuration and complete command;
+- model/checkpoint source and usage terms;
+- training data and scene exposure;
+- hardware, runtime versions and inference arrangement;
+- per-episode results plus representative videos and logs.
 
-- policy source/version, configuration and executable command;
-- checkpoint location and usage terms;
-- training/fine-tuning data and known scene exposure;
-- compute/runtime details and inference arrangement;
-- links to per-episode results, successful/failed videos and logs.
-
-Do not upload licensed meshes, textures, keys or full `scene.json` snapshots. Results are self-reported until an organizer rerun confirms them. Known-goal demonstrations illustrate execution separately and are not search-task submissions.
+Share benchmark outputs and obtain the simulator/assets through their upstream installation process. The repository's issue template includes the result fields and reproduction details. Results are listed as self-reported until reproduced by the organizers.

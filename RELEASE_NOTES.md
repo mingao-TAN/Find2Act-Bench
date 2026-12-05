@@ -1,55 +1,43 @@
 # Find2Act-Bench v1.0.1
 
-Stable documentation update for **Find2Act-Bench (F2A-Bench)**: 20 single-floor
-BEHAVIOR-1K scenes × 10 target categories × 3 layout seeds = **600 fixed episode
-layouts**, shared by two separately scored tracks.
+**20 single-floor scenes × 10 target categories × 3 placement seeds = 600 fixed mobile-manipulation episodes per track.** Run the benchmark on your own Linux/NVIDIA workstation, connect a policy, and score V1 and V2 through the public entrypoints.
 
-This patch focuses the release on benchmark usage, rules and demonstrations.
-Benchmark protocol 1.0.0, task layouts and scoring are unchanged.
+## Reproduce on a new device
+
+```bash
+git clone --branch v1.0.1 --depth 1 https://github.com/mingao-TAN/Find2Act-Bench.git
+cd Find2Act-Bench
+```
+
+Follow the [new-device installation guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.1/docs/INSTALL.md):
+
+1. Install the pinned BEHAVIOR-1K / Isaac Sim environment and reference PyTorch 2.11.0 + CUDA 13.0 build.
+2. Set the device's simulator, Python and local asset paths through `B1K_SOURCE`, `B1K_PYTHON` and `B1K_DATA_PATH`.
+3. Reconstruct one episode and run the provided observation/action interface example.
+4. Connect your policy, prepare the full task set, and generate submission JSON for each track.
+
+For the frozen π0.5 demonstrations, the [policy-service guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.1/optional/known_goal_demo/policy_service_adapter/README.md) includes the source/runtime setup, fixed checkpoint download and exact tokenizer cache location. The [demo guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.1/docs/DEMOS.md) gives the complete V1 and V2 commands.
+
+## Two tracks
 
 | Track | Success | Whole-episode wall-clock limit |
 | --- | --- | --- |
-| V1 — Search & Grasp | Physically grasp the instructed target, lift it at least 10 cm above its initial height, and continuously hold both grasp and lift for 2 simulation seconds. | 600 s |
-| V2 — Search & Dispose | Put the instructed target fully inside the designated bin; native `Inside` and full geometry containment must both be true. | 1000 s |
+| V1 — Search & Grasp | Find the instructed object, physically grasp it, lift it at least 10 cm, and hold grasp/lift continuously for 2 simulation seconds. | 600 s |
+| V2 — Search & Dispose | Put the instructed object fully inside the designated bin, satisfying native Inside and full geometry containment. | 1000 s |
 
-Both tracks terminate immediately on success and have no phase time limits.
-The timer includes policy initialization, model loading/switching, inference,
-actions and in-episode logging, after scene/sensor preparation.
+V1 and V2 share the 600 layouts and task IDs. Policy initialization, model loading/switching, inference and actions are included in the task clock. Success ends the episode immediately.
 
-## Included
+## Success demonstrations
 
-- Fixed layout recipes for all 600 episodes and scene/category metadata.
-- Native environment reconstruction, sensor/action policy interface, rollout
-  entrypoints and submission scoring.
-- Installation, track rules, policy/submission instructions and CPU tests.
-- Optional known-goal navigation + frozen π0.5 example, with its exact task
-  conditions and author-runtime adapter instructions.
-- Original and corrected five-times-speed V1/V2 success videos as release assets.
-  The V2 accelerated video adds a three-second hold of the actual final frame.
+Both released videos use `office_bike__tennis_ball__202` with known navigation goals, native base control and live frozen π0.5 manipulation. V1 completes grasp/lift/hold in 243.72 wall-clock seconds. V2 transports the ball and releases it into the designated bin in 677.47 seconds, using Task 1 for grasping and Task 54 for disposal.
 
-## Results at release
+Release assets provide both original-speed videos and the complete five-times-speed versions. The V2 accelerated video includes a three-second still of the final successful frame.
 
-- Native reconstruction and two-second stationary hold checks: **600/600 passed**.
-  These checks establish loadability, not 600 end-to-end task solutions.
-- Separate known-goal demonstrations on `office_bike__tennis_ball__202`:
-  V1 succeeds in **243.72 s**; V2 releases the ball into the designated bin in
-  **677.47 s**. These oracle-navigation examples are demonstrations, not unknown-target-search scores.
-  V2 uses the same frozen checkpoint with Task 1 for grasping and Task 54 for
-  disposal, with native base parking during disposal. This is a demonstrated
-  case-specific task-condition transfer, not a general placement-skill claim.
+## Package contents
 
-The public layouts are a development-exposed scene suite, not a strict unseen-scene
-split. The policy interface supports participants' own methods. The optional
-known-goal example uses upstream navigation; private UKGNav dependencies are not
-distributed.
+- 600 fixed episode recipes, single-floor scene metadata and track configurations.
+- Native reconstruction, a sensor/action policy interface, evaluation and scoring entrypoints.
+- New-device installation, model preparation, policy integration, demo and submission instructions.
+- Reference load checks covering all 600 recipes and two seconds of stationary controller hold.
 
-## Runtime and licensing
-
-Tested with OmniGibson 3.9.3 at BEHAVIOR-1K revision
-`e24fdcd238517d9747537deed6b06caa787e0cef`, Isaac Sim 6.0.1.0, PyTorch 2.11.0 and
-Galaxea R1Pro. Participants obtain and accept the upstream simulator, asset,
-robot and model licenses separately. This release contains benchmark code and
-placement recipes; it does not redistribute licensed meshes, textures, native
-scene snapshots, model weights or credentials.
-
-Report results using the supplied scorer and GitHub benchmark-result issue template.
+This documentation update keeps benchmark protocol 1.0.0, layouts and scoring unchanged. The reference software stack is Python 3.12, OmniGibson 3.9.3 at revision `e24fdcd238517d9747537deed6b06caa787e0cef`, Isaac Sim 6.0.1.0 and PyTorch 2.11.0 + CUDA 13.0. Obtain the simulator, scene/robot assets and model weights through the linked upstream installation procedures and their terms.

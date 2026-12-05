@@ -1,48 +1,32 @@
-# Known-goal demonstrations
+# Run the frozen π0.5 demonstrations
 
-Both complete demonstrations use the formal episode `office_bike__tennis_ball__202`, restored once from its fixed initial recipe. Each is a single continuous physical simulation run. They use oracle map/navigation goals and therefore are **not unknown-target-search benchmark scores**.
+Reproduce the tennis-ball task `office_bike__tennis_ball__202` using upstream OmniGibson navigation and live frozen π0.5 inference. V1 ends after grasp/lift/hold; V2 carries the ball to the bin and releases it. The release videos use **known-goal navigation mode**, recorded separately from search-track submissions.
 
-| Track | Physical result | Wall time | Videos |
-| --- | --- | ---: | --- |
-| V1 | Frozen π0.5 grasp/lift, final lift 18.36 cm, continuous grasp/lift hold 2 simulation seconds. | 243.72 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) · [corrected 5×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) |
-| V2 | Frozen π0.5 open/release, followed by native Inside + full geometry containment. | 677.47 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) · [corrected 5× + final still](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) |
+## 1. Prepare the simulator and model
 
-## What the model controls
+Complete [installation](INSTALL.md), then follow the [π0.5 service setup](../optional/known_goal_demo/policy_service_adapter/README.md). This prepares the checkpoint, matching normalization/tokenizer assets and inference environment. The demo runner starts and closes its own model service on port 8000.
 
-The frozen checkpoint is [VivekChandra/pi05-behavior-2026-dexterity](https://huggingface.co/VivekChandra/pi05-behavior-2026-dexterity), revision `2b977b566a0da8febeb5629b8ea17ee7ea23eebd`. It uses the author's default inference stack, including 26→20 action-chunk resampling and the gripper safeguard. These postprocessing steps do not train or update weights.
-
-V1 uses trained `picking_up_trash` (Task 1), then native joint hold for the successful dwell. V2 uses Task 1 for live grasping and **`putting_away_toys` (Task 54)** for live disposal. At the bin, only the inference service is restarted with the same checkpoint; the robot, object and environment continue without reset. **No custom natural-language prompt is used in either released success.** This is a case-specific transfer using a complete multitask policy, not an officially guaranteed generic Pick/Place Skill.
-
-Navigation uses the upstream OmniGibson map planner/follower and real base actions. The V2 run physically replays only the V1 target-navigation actions, then performs new live model inference for grasp and disposal. Transport uses native base navigation and joint hold. The bin-side goal yaw is aligned using the carried-object offset. During disposal, a named `native_hold` controller parks the base; torso, both arms and both grippers retain VLA predictions unchanged. No IK action, post-initialization object-pose edit, fake grasp constraint or debug-handoff restore is used.
-
-The V2 release sequence is recorded after action execution:
-
-| Simulation step | Observation |
-| --- | --- |
-| 5917 | Right native grasp true; gripper command −1.00287; ball height 0.5665 m. |
-| 5918 | First positive/open command +1.00072; native grasp false, released true. |
-| 5924 | Native Inside and full geometry containment true; episode ends. |
-
-The release happens before containment. This is an actual complete run; separate placement probes and failed trials are not inserted into its video.
-
-## Video timing
-
-The original-speed videos follow simulation time, while wall-clock budgets include model/inference waits. V1 is 697 source frames at 10 fps (69.7 s); V2 is 1975 at 10 fps (197.5 s). The corrected 5× versions sequentially retain all source frames at 50 fps. V1 lasts 13.94 s. V2's action sequence lasts 39.5 s and is followed by a **3-second still of the actual final frame**, totaling 42.5 s. This makes the brief physical release/entry visible at the ending; no additional simulated action is claimed. Metadata: [demos.json](demos.json).
-
-## Reproduce with fresh live inference
-
-Complete [installation](INSTALL.md), then prepare the optional [author service adapter](../optional/known_goal_demo/policy_service_adapter/README.md). The BEHAVIOR-adapted weights, normalization/tokenizer assets and dependency environment must be installed separately. These known-goal examples do not need private UKGNav or Ollama.
-
-From the repository root:
+Use these settings for the recorded runtime profile:
 
 ```bash
 export B1K_DERIVED_CACHE_MB=16384
 export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4
+```
+
+## 2. Reconstruct the task
+
+From the repository root:
+
+```bash
 EPISODE=office_bike__tennis_ball__202
 bash scripts/behavior6_python.sh scripts/prepare_fetch_dispose.py \
   --recipes episodes.json --scene office_bike --episodes "$EPISODE" \
   --output local/demo-task --validation-output local/demo-load
+```
 
+## 3. Run V1
+
+```bash
 bash scripts/behavior6_python.sh scripts/fetch_dispose_known_goal_demo.py \
   --episode "local/demo-task/office_bike/$EPISODE" \
   --navigation-recipe configs/find2act_known_office_bike_tennis202.json \
@@ -50,7 +34,13 @@ bash scripts/behavior6_python.sh scripts/fetch_dispose_known_goal_demo.py \
   --dispose-controller pi05 --grasp-confirmation-seconds 2 --max-wall-seconds 600 \
   --navigation-speed-scale 1.5 --navigation-turn-scale 2 \
   --vla-startup-free-mib 11000 --output results/demo-V1
+```
 
+The output contains `episode.mp4`, `result.json`, `steps.jsonl`, observation recordings and inference events. V1 also records the native target-navigation actions used in the next command.
+
+## 4. Run V2
+
+```bash
 bash scripts/behavior6_python.sh scripts/fetch_dispose_known_goal_demo.py \
   --episode "local/demo-task/office_bike/$EPISODE" \
   --navigation-recipe configs/find2act_known_office_bike_tennis202_opposite_bin.json \
@@ -63,4 +53,28 @@ bash scripts/behavior6_python.sh scripts/fetch_dispose_known_goal_demo.py \
   --vla-startup-free-mib 11000 --output results/demo-V2
 ```
 
-Use fresh output directories. The second command uses the navigation portion of your new V1 log; it does not replay manipulation. The released V2 used the navigation record from its released V1 companion. Frozen live inference can produce different trajectories on a rerun, so report the newly observed result rather than treating these videos as a guarantee.
+V2 physically executes the navigation portion of your V1 log. Grasping and disposal use new live model predictions. Give every rollout a new output directory, and inspect its completion predicates in `result.json`.
+
+## Control profile
+
+| Component | Recorded configuration |
+| --- | --- |
+| Checkpoint | [VivekChandra/pi05-behavior-2026-dexterity](https://huggingface.co/VivekChandra/pi05-behavior-2026-dexterity), revision `2b977b566a0da8febeb5629b8ea17ee7ea23eebd`, frozen parameters. |
+| Grasp | Trained `picking_up_trash` — Task 1. |
+| V2 disposal | Trained `putting_away_toys` — Task 54, selected for this tennis-ball transfer case. |
+| Service transition | Restart the same frozen checkpoint at the bin with Task 54; the physical episode continues. |
+| Navigation | Oracle map/goals, native base actions, bin-side yaw aligned to the carried-object offset. |
+| Transport | Native base follower and joint hold. |
+| Disposal ownership | Named `native_hold` base parking; torso, both arms and both grippers execute VLA predictions. |
+| Inference | Author-default 26→20 action-chunk resampling and gripper safeguard; trained task prompts. |
+
+The published V2 rollout records the release sequence: step 5917 holds the ball; step 5918 commands the gripper open and records release; step 5924 satisfies native Inside and full geometry containment and ends the episode.
+
+## Reference videos
+
+| Track | Result | Wall time | Videos |
+| --- | --- | ---: | --- |
+| V1 | Lift 18.36 cm and continuously hold grasp/lift for 2 simulation seconds. | 243.72 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) · [5×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) |
+| V2 | Release the ball, then satisfy Inside and full geometry containment. | 677.47 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) · [5× + final still](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) |
+
+Video time follows simulation time; wall time also includes inference waits. V1 contains 697 source frames at 10 fps (69.7 s), and V2 contains 1975 (197.5 s). The 5× exports present all source frames at 50 fps: V1 lasts 13.94 s; V2 lasts 39.5 s plus a 3-second still of its final frame, totaling 42.5 s. [Machine-readable metadata](demos.json).
