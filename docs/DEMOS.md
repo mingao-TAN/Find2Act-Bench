@@ -4,8 +4,8 @@ Both complete demonstrations use the formal episode `office_bike__tennis_ball__2
 
 | Track | Physical result | Wall time | Videos |
 | --- | --- | ---: | --- |
-| V1 | Frozen π0.5 grasp/lift, final lift 18.36 cm, continuous grasp/lift hold 2 simulation seconds. | 243.72 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success.mp4) · [corrected 5×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success_5x_complete.mp4) |
-| V2 | Frozen π0.5 open/release, followed by native Inside + full geometry containment. | 677.47 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success.mp4) · [corrected 5× + final still](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success_5x_complete.mp4) |
+| V1 | Frozen π0.5 grasp/lift, final lift 18.36 cm, continuous grasp/lift hold 2 simulation seconds. | 243.72 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) · [corrected 5×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) |
+| V2 | Frozen π0.5 open/release, followed by native Inside + full geometry containment. | 677.47 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) · [corrected 5× + final still](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) |
 
 ## What the model controls
 

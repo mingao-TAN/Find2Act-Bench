@@ -30,6 +30,6 @@ Known-goal demonstrations are a separate mode: oracle navigation may use maps/go
 
 ## Reporting
 
-Report each track separately: **successes / 600**. Missing episodes and errors are unsuccessful. Preserve one evaluated attempt per episode for a declared policy configuration; do not report the best of repeated attempts. A stopped partial run is progress only, with its completed denominator and interruptions explicitly stated.
+Report each track separately: **successes / 600**. Missing episodes and errors are unsuccessful. Preserve one evaluated attempt per episode for a declared policy configuration; do not report the best of repeated attempts.
 
 The current scene suite includes development-exposed scenes. It does not support a strict unseen-scene claim; report your own training data and known exposure. Use separate development data for method selection.

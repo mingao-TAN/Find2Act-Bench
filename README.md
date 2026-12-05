@@ -2,7 +2,7 @@
 
 **Object search, grasping, and disposal with a mobile manipulator.**
 
-Find2Act-Bench v1.0.0 provides **20 single-floor scenes × 10 target categories × 3 placement seeds = 600 fixed episodes per track**, built on BEHAVIOR-1K / OmniGibson with the Galaxea R1Pro. V1 and V2 share the same layouts and task IDs.
+Find2Act-Bench v1.0.1 (benchmark protocol 1.0.0) provides **20 single-floor scenes × 10 target categories × 3 placement seeds = 600 fixed episodes per track**, built on BEHAVIOR-1K / OmniGibson with the Galaxea R1Pro. V1 and V2 share the same layouts and task IDs.
 
 | Track | Success | Whole-episode wall-clock limit |
 | --- | --- | --- |
@@ -19,23 +19,13 @@ These are **known-goal demonstrations**, using oracle navigation goals. They dem
 
 | Demo | Actual wall time | Watch / download | Original-speed video |
 | --- | --- | --- | --- |
-| V1: navigate → grasp → lift → hold | **243.72 s** | [5×, 13.94 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success_5x_complete.mp4) | [1×, 69.7 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success.mp4) |
-| V2: navigate → grasp → carry → release into bin | **677.47 s** | [5× + final hold, 42.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success_5x_complete.mp4) | [1×, 197.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success.mp4) |
+| V1: navigate → grasp → lift → hold | **243.72 s** | [5×, 13.94 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) | [1×, 69.7 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) |
+| V2: navigate → grasp → carry → release into bin | **677.47 s** | [5× + final hold, 42.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) | [1×, 197.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) |
 
-[![V1 successful grasp](docs/images/v1_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V1_success_5x_complete.mp4)
-[![V2 successful disposal](docs/images/v2_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.0/V2_success_5x_complete.mp4)
+[![V1 successful grasp](docs/images/v1_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4)
+[![V2 successful disposal](docs/images/v2_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4)
 
 The corrected 5× exports retain every original video frame. V2 adds a clearly described **3-second still of the true final frame** so that the completed disposal remains visible. No separate trial or debug footage is inserted. Frozen π0.5 controls the grasp and disposal; V2 uses trained Task 1 → Task 54 conditions for this case-specific transfer. [Control details, results and reproduction](docs/DEMOS.md).
-
-## Current baseline results
-
-The initial unknown-target-search baseline is **paused**, with the following V1 progress on the fixed 100-episode subset:
-
-| Completed episodes | Successes | Completed-episode success rate | Failure endpoint |
-| --- | --- | --- | --- |
-| **37** | **0** | **0/37 = 0%** | 36 target-search timeouts; 1 VLA-grasp timeout |
-
-One additional episode was manually interrupted and is excluded from this progress denominator; 62 have not been attempted. This is **neither a completed 100-episode result nor a 600-episode leaderboard score**. V2 has no full unknown-target-search baseline score. The known-goal successes above are separate. [Public episode records and baseline setup](docs/BASELINE.md).
 
 All 600 layouts passed native reconstruction and a two-second stationary hold test. This establishes loadability, not completion of all 600 navigation/manipulation tasks. See [load checks](load_validation.json). The scene suite includes development-exposed scenes; this release makes no strict unseen-scene claim.
 
@@ -73,7 +63,7 @@ The full-track score uses **600 fixed episodes** as its denominator, including m
 
 - `episodes.json`, `scenes.json`: fixed placement recipes and the single-floor scene suite.
 - `scripts/`, `configs/`: reconstruction, policy interface, evaluation and scoring.
-- `docs/`: rules, installation, partial baseline records and demo reproduction.
+- `docs/`: rules, installation, evaluation and demo reproduction.
 - `optional/known_goal_demo/`: optional frozen π0.5 service adapter and notices.
 
 Benchmark code and custom recipes are distributed under [LICENSE](LICENSE). Third-party simulator/assets, optional runtime code and model terms remain applicable; see their upstream licenses and the optional adapter's notices.

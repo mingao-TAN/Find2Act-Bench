@@ -30,8 +30,8 @@
     }
   },
   "layouts_shared_between_tracks": true,
-  "end_to_end_validation": "partial V1 baseline: 0/37 completed; full 600-episode suite not yet evaluated",
-  "version": "1.0.0",
+  "end_to_end_validation": "Native reconstruction checked; known-goal demonstrations provided; full-suite end-to-end score not reported",
+  "version": "1.0.1",
   "protocol_version": "1.0.0",
   "release_date": "2026-12-05",
   "repository_url": "https://github.com/mingao-TAN/Find2Act-Bench",

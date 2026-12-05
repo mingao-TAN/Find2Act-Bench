@@ -42,7 +42,7 @@ bash scripts/fetch_dispose.sh run --track V1 --root local/one-task \
   --output results/hold-example
 ```
 
-`HoldPolicy` exercises the interface and stops without solving the task. It is not a grasping baseline. A load test runs two simulation seconds of native controller hold and checks restoration, sensors, action schema, upright initialization, visibility and drift; it does not establish navigation or grasp/disposal success.
+`HoldPolicy` exercises the interface and stops without solving the task. It is not a task-solving policy. A load test runs two simulation seconds of native controller hold and checks restoration, sensors, action schema, upright initialization, visibility and drift; it does not establish navigation or grasp/disposal success.
 
 ## Reconstruct all 600 layouts
 

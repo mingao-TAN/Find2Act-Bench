@@ -47,7 +47,7 @@ The batch evaluator reuses a scene between its fixed episodes. `--startup-free-m
 
 The scorer uses the fixed recipe list as its denominator. Missing/interrupted episodes remain missing/non-successful in a full 600-task submission. Load-only or known-goal results are not policy submissions. Duplicate IDs, mismatched protocols/timing and inconsistent success predicates are rejected.
 
-Outputs include `result.json`, `steps.jsonl`, `episode.mp4`, the action schema and observation recordings. Keep failures and errors. The [initial fixed-100 subset](BASELINE.md) is useful for an initial report but must be labeled as a subset.
+Outputs include `result.json`, `steps.jsonl`, `episode.mp4`, the action schema and observation recordings. Keep failures and errors.
 
 ## Submission
 
@@ -59,4 +59,4 @@ Open an **F2A-Bench result** issue with one scorer-produced submission JSON per 
 - compute/runtime details and inference arrangement;
 - links to per-episode results, successful/failed videos and logs.
 
-Do not upload licensed meshes, textures, keys or full `scene.json` snapshots. Results are self-reported until an organizer rerun confirms them. The current maintainer [0/37 partial V1 result](BASELINE.md) and known-goal demo successes are reported separately.
+Do not upload licensed meshes, textures, keys or full `scene.json` snapshots. Results are self-reported until an organizer rerun confirms them. Known-goal demonstrations illustrate execution separately and are not search-task submissions.

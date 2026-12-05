@@ -28,20 +28,10 @@
     }
   },
   "repository_url": "https://github.com/mingao-TAN/Find2Act-Bench",
-  "release_version": "1.0.0",
+  "release_version": "1.0.1",
   "release_date": "2026-12-05",
-  "release_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/tag/v1.0.0",
+  "release_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/tag/v1.0.1",
   "full_suite_end_to_end_run": false,
-  "partial_baseline": {
-    "track": "V1",
-    "selected": 100,
-    "completed": 37,
-    "successes": 0,
-    "success_rate_completed": 0.0,
-    "interrupted": 1,
-    "unattempted": 62,
-    "status": "paused"
-  },
   "known_goal_demonstrations": {
     "V1": {
       "success": true,
