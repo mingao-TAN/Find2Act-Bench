@@ -1,0 +1,23 @@
+Use case: infographic-diagram.
+Asset type: a polished scientific benchmark overview illustration for the GitHub README of Find2Act-Bench.
+Create one high-resolution wide landscape figure, approximately 16:9, with a bright white/off-white background, generous whitespace, crisp readable English typography and clean editorial 3D/isometric illustrations. Make it vivid and inviting while remaining technically accurate.
+
+Header: exact title "Find2Act-Bench".
+Subtitle: "Search. Approach. Grasp. Complete the task."
+A clear dataset ribbon: "20 single-floor scenes × 10 object categories × 3 seeds = 600 shared layouts per track".
+
+Main narrative: one common left-to-right pipeline occupying about two thirds of the figure, followed by two clearly separated outcome branches on the right.
+1. "Search": an isometric cutaway indoor scene with two adjacent rooms on ONE floor, a table, chairs, a small cola bottle on the table, a bin elsewhere, and a mobile robot following a dotted exploration route. Include a small "5–10 m" label along the initial route. The room illustrations are a schematic observer view, not a claim that the policy receives the full map.
+2. "Approach": a larger closeup of the same robot beside the table. Show a subtle ground-plane position/orientation arc and an arm-reach cone, communicating that the stopping position and heading support the next physical action. Exact supporting label: "Navigate to a graspable pose".
+3. "Grasp & lift": the same robot physically holds the bottle with its two-finger gripper above the table surface. Draw a clean vertical lift arrow labeled "≥10 cm".
+
+The robot must consistently resemble a Galaxea R1Pro mobile manipulator: compact rounded white wheeled base, white-and-black articulated torso, black oval sensor head, TWO articulated white arms, black two-finger grippers. It is a wheeled mobile manipulator, with NO humanoid legs, NO walking feet, NO human hands. Keep the same robot and same bottle design throughout.
+
+After grasp/lift, visibly fork the flow:
+Upper branch in teal: exact heading "V1 — Search & Grasp". Show the robot holding the lifted object with a small hold/stop icon. Two readable labels: "Hold grasp + lift for 2 s (simulation time)" and "600 s wall time". Make clear V1 ends here.
+Lower branch in warm orange: exact heading "V2 — Search & Dispose". Show the robot carrying the object to a separate bin and the bottle fully inside the open bin, with a small continuation arrow. Labels: "Find bin → Carry → Place fully inside" and "1000 s wall time". A small check label may say "Inside + full containment".
+V2 alone continues to the bin; V1 does not require disposal.
+
+Bottom strip: small attractive icons depicting exactly ten categories in order: cola bottle, coffee mug, apple, banana, cracker box, tennis ball, toothbrush, small alarm clock, paper bag, computer mouse. No need for tiny individual text labels. A small footer reads "Local base adjustments allowed" and "Schematic overview".
+
+Use navy type, teal/blue for the common path and V1, warm orange for V2. Use thin clean arrows, limited soft shadows, carefully aligned cards and visual hierarchy. Ensure every requested word is spelled correctly and comfortably readable. Avoid dense paragraphs, decorative meaningless labels, numerical performance claims, success-rate charts, training diagrams, watermarks, company logos or extra tasks. This is an illustrative task/rules overview, not a simulated result screenshot.

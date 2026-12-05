@@ -4,6 +4,8 @@
 
 Find2Act-Bench combines **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** with the Galaxea R1Pro. Both tracks share the same 600 layouts and task IDs. Release **v1.0.2** uses benchmark protocol **1.0.0**.
 
+![Find2Act-Bench schematic overview: search, navigate to a graspable pose, grasp and lift, then finish V1 with a stable hold or continue V2 through bin search, transport and disposal.](docs/images/find2act-overview.png)
+
 ## Why we built Find2Act-Bench
 
 > “Find the cola bottle on the table and put it in the bin.”
