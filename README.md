@@ -4,6 +4,20 @@
 
 Find2Act-Bench combines **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** with the Galaxea R1Pro. Both tracks share the same 600 layouts and task IDs. Release **v1.0.2** uses benchmark protocol **1.0.0**.
 
+## Why we built Find2Act-Bench
+
+> “Find the cola bottle on the table and put it in the bin.”
+
+Imagine the bottle on a table across the room, chairs along the route, and a bin somewhere else in the scene. To carry out that short instruction, a robot has to choose where to look, recognize the object, move through the room, approach the table, close its gripper around the bottle, find the bin, and carry and release the object inside. Each decision shapes the next one.
+
+**The last meter is where navigation and manipulation meet.** The robot’s stopping position and heading determine what its cameras can see, what its arms can reach, and how much room the gripper has to act. A useful approach brings the robot to a pose that supports the next physical action. Local base corrections, grasp recovery, and coordination between the base and arms all belong to this problem.
+
+We created Find2Act-Bench to bring this chain of decisions into one shared evaluation. **V1** follows the robot through search, approach, grasp, and a stable lift. **V2** continues through bin search, transport, and disposal. Modular navigation–manipulation systems and whole-body policies can both take on the challenge.
+
+The 600 fixed layouts and whole-episode time budgets let researchers compare how their systems complete the same physical tasks. Shared recipes and executable workflows make those improvements reproducible on another researcher’s machine.
+
+## Two tracks
+
 | Track | Goal | Whole-episode wall time |
 | --- | --- | --- |
 | **V1 — Search & Grasp** | Find the instructed target, physically grasp it, lift it at least **10 cm**, and continuously hold grasp and lift for **2 simulation seconds**. | **600 s** |
