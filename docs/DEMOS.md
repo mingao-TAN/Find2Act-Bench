@@ -74,7 +74,7 @@ The published V2 rollout records the release sequence: step 5917 holds the ball;
 
 | Track | Result | Wall time | Videos |
 | --- | --- | ---: | --- |
-| V1 | Lift 18.36 cm and continuously hold grasp/lift for 2 simulation seconds. | 243.72 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) · [5×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) |
-| V2 | Release the ball, then satisfy Inside and full geometry containment. | 677.47 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) · [5× + final still](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) |
+| V1 | Lift 18.36 cm and continuously hold grasp/lift for 2 simulation seconds. | 243.72 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V1_success.mp4) · [5×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V1_success_5x_complete.mp4) |
+| V2 | Release the ball, then satisfy Inside and full geometry containment. | 677.47 s | [1×](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V2_success.mp4) · [5× + final still](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V2_success_5x_complete.mp4) |
 
 Video time follows simulation time; wall time also includes inference waits. V1 contains 697 source frames at 10 fps (69.7 s), and V2 contains 1975 (197.5 s). The 5× exports present all source frames at 50 fps: V1 lasts 13.94 s; V2 lasts 39.5 s plus a 3-second still of its final frame, totaling 42.5 s. [Machine-readable metadata](demos.json).

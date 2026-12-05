@@ -2,7 +2,7 @@
 
 **600 indoor layouts for mobile object search, grasping and disposal.**
 
-Find2Act-Bench combines **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** with the Galaxea R1Pro. Both tracks share the same 600 layouts and task IDs. Release **v1.0.1** uses benchmark protocol **1.0.0**.
+Find2Act-Bench combines **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** with the Galaxea R1Pro. Both tracks share the same 600 layouts and task IDs. Release **v1.0.2** uses benchmark protocol **1.0.0**.
 
 | Track | Goal | Whole-episode wall time |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Each track stops immediately on success. The timer includes policy initializatio
 Clone the repository, then follow [the installation guide](docs/INSTALL.md) to prepare the tested BEHAVIOR-1K / OmniGibson environment and obtain the official assets.
 
 ```bash
-git clone --branch v1.0.1 --depth 1 https://github.com/mingao-TAN/Find2Act-Bench.git
+git clone --branch v1.0.2 --depth 1 https://github.com/mingao-TAN/Find2Act-Bench.git
 cd Find2Act-Bench
 
 export B1K_PYTHON=/path/to/behavior-env/bin/python
@@ -73,11 +73,11 @@ The released videos show the shared `office_bike__tennis_ball__202` task in **kn
 
 | Demo | Actual wall time | 5× video | Original-speed video |
 | --- | --- | --- | --- |
-| V1: navigate → grasp → lift → hold | **243.72 s** | [13.94 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4) | [69.7 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4) |
-| V2: navigate → grasp → carry → release into bin | **677.47 s** | [42.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4) | [197.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4) |
+| V1: navigate → grasp → lift → hold | **243.72 s** | [13.94 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V1_success_5x_complete.mp4) | [69.7 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V1_success.mp4) |
+| V2: navigate → grasp → carry → release into bin | **677.47 s** | [42.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V2_success_5x_complete.mp4) | [197.5 s](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V2_success.mp4) |
 
-[![V1 successful grasp](docs/images/v1_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4)
-[![V2 successful disposal](docs/images/v2_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4)
+[![V1 successful grasp](docs/images/v1_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V1_success_5x_complete.mp4)
+[![V2 successful disposal](docs/images/v2_success.png)](https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V2_success_5x_complete.mp4)
 
 V2 uses trained Task 1 for grasping and Task 54 for disposal, with named base parking during disposal. The 5× exports retain every original source frame; V2 includes a 3-second final still to show the completed entry. [Reproduce these runs on your machine](docs/DEMOS.md).
 

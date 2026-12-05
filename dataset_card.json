@@ -30,7 +30,7 @@
     }
   },
   "layouts_shared_between_tracks": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "protocol_version": "1.0.0",
   "release_date": "2026-12-05",
   "repository_url": "https://github.com/mingao-TAN/Find2Act-Bench",

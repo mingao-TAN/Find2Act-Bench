@@ -12,7 +12,7 @@ sudo apt-get install -y git curl ffmpeg libgl1 libglib2.0-0
 
 export F2A_HOME="$HOME/find2act"
 mkdir -p "$F2A_HOME"
-git clone --branch v1.0.1 --depth 1 \
+git clone --branch v1.0.2 --depth 1 \
   https://github.com/mingao-TAN/Find2Act-Bench.git \
   "$F2A_HOME/Find2Act-Bench"
 cd "$F2A_HOME/Find2Act-Bench"
@@ -67,25 +67,28 @@ The RGB-D configuration uses the standard observation path; removing the install
 
 ## 3. Download scene and robot assets
 
-Download the two asset bundles through the official OmniGibson functions. Read and accept the BEHAVIOR asset terms when prompted. Both bundles use the data directory selected above.
+Download the scene/robot assets and evaluation metadata through the official OmniGibson functions. Read and accept the BEHAVIOR asset terms when prompted. These packages use the data directory selected above.
 
 ```bash
 "$B1K_PYTHON" - <<'PYASSETS'
 from omnigibson.utils.asset_utils import (
     download_behavior_1k_assets,
     download_omnigibson_robot_assets,
+    download_2026_challenge_task_instances,
 )
 download_behavior_1k_assets()
 download_omnigibson_robot_assets()
+download_2026_challenge_task_instances()
 PYASSETS
 ```
 
-The resulting local structure is:
+The evaluation package supplies `metadata/B100_task_misc.csv`, used by the official R1Pro/VLA task mapping. The resulting local structure is:
 
 ```text
 data/
   behavior-1k-assets/
   omnigibson-robot-assets/
+  2026-challenge-task-instances/
 ```
 
 Save these settings in a local shell file and source it whenever starting a new terminal:

@@ -1,5 +1,5 @@
 {
-  "release_version": "v1.0.1",
+  "release_version": "v1.0.2",
   "scope": "known-goal demonstrations; not benchmark submission scores",
   "episode_id": "office_bike__tennis_ball__202",
   "same_fixed_600_layout": true,
@@ -33,8 +33,8 @@
       "accelerated_duration_s": 13.94,
       "final_still_hold_s": 0,
       "all_source_frames_retained": true,
-      "video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success.mp4",
-      "accelerated_video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V1_success_5x_complete.mp4"
+      "video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V1_success.mp4",
+      "accelerated_video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V1_success_5x_complete.mp4"
     },
     "V2": {
       "success": true,
@@ -63,8 +63,8 @@
       "accelerated_duration_s": 42.5,
       "final_still_hold_s": 3,
       "all_source_frames_retained": true,
-      "video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success.mp4",
-      "accelerated_video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.1/V2_success_5x_complete.mp4"
+      "video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V2_success.mp4",
+      "accelerated_video_url": "https://github.com/mingao-TAN/Find2Act-Bench/releases/download/v1.0.2/V2_success_5x_complete.mp4"
     }
   }
 }

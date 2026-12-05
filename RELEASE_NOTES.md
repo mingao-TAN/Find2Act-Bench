@@ -1,22 +1,22 @@
-# Find2Act-Bench v1.0.1
+# Find2Act-Bench v1.0.2
 
 **20 single-floor scenes × 10 target categories × 3 placement seeds = 600 fixed mobile-manipulation episodes per track.** Run the benchmark on your own Linux/NVIDIA workstation, connect a policy, and score V1 and V2 through the public entrypoints.
 
 ## Reproduce on a new device
 
 ```bash
-git clone --branch v1.0.1 --depth 1 https://github.com/mingao-TAN/Find2Act-Bench.git
+git clone --branch v1.0.2 --depth 1 https://github.com/mingao-TAN/Find2Act-Bench.git
 cd Find2Act-Bench
 ```
 
-Follow the [new-device installation guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.1/docs/INSTALL.md):
+Follow the [new-device installation guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.2/docs/INSTALL.md):
 
 1. Install the pinned BEHAVIOR-1K / Isaac Sim environment and reference PyTorch 2.11.0 + CUDA 13.0 build.
 2. Set the device's simulator, Python and local asset paths through `B1K_SOURCE`, `B1K_PYTHON` and `B1K_DATA_PATH`.
 3. Reconstruct one episode and run the provided observation/action interface example.
 4. Connect your policy, prepare the full task set, and generate submission JSON for each track.
 
-For the frozen π0.5 demonstrations, the [policy-service guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.1/optional/known_goal_demo/policy_service_adapter/README.md) includes the source/runtime setup, fixed checkpoint download and exact tokenizer cache location. The [demo guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.1/docs/DEMOS.md) gives the complete V1 and V2 commands.
+For the frozen π0.5 demonstrations, the [policy-service guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.2/optional/known_goal_demo/policy_service_adapter/README.md) includes the source/runtime setup, fixed checkpoint download and exact tokenizer cache location. The [demo guide](https://github.com/mingao-TAN/Find2Act-Bench/blob/v1.0.2/docs/DEMOS.md) gives the complete V1 and V2 commands.
 
 ## Two tracks
 

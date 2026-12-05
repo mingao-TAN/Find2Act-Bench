@@ -4,11 +4,11 @@ title: "Find2Act-Bench: Search, Grasp and Dispose in BEHAVIOR-1K"
 type: software
 authors:
   - name: "Find2Act-Bench contributors"
-version: 1.0.1
+version: 1.0.2
 date-released: 2026-12-05
 license: MIT
 repository-code: "https://github.com/mingao-TAN/Find2Act-Bench"
-url: "https://github.com/mingao-TAN/Find2Act-Bench/releases/tag/v1.0.1"
+url: "https://github.com/mingao-TAN/Find2Act-Bench/releases/tag/v1.0.2"
 abstract: >-
   A mobile-manipulation benchmark with 600 fixed episode layouts across
   20 single-floor BEHAVIOR-1K scenes and 10 target categories. V1 evaluates
