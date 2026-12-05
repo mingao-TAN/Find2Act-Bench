@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "profile_id": "fetch",
+  "model": "fetch",
+  "initialization": "model_default",
+  "camera_tokens": {
+    "head": "eyes",
+    "wrist_0": "eef_link"
+  },
+  "primary_camera": "head",
+  "proprio_groups": [
+    "dd_base_lin_vel",
+    "dd_base_ang_vel",
+    "arm_0_qpos",
+    "arm_0_qvel",
+    "eef_0_pos",
+    "eef_0_quat",
+    "gripper_0_qpos",
+    "gripper_0_qvel",
+    "trunk_qpos",
+    "trunk_qvel",
+    "camera_qpos",
+    "camera_qvel"
+  ],
+  "arm_names": [
+    "0"
+  ],
+  "expected_action_dim": null,
+  "expected_proprio_dim": null,
+  "grippers": {
+    "gripper_0": {
+      "close_direction": "lower",
+      "close_threshold": -0.5,
+      "open_threshold": 0.5
+    }
+  },
+  "robot_config": {
+    "model": "fetch",
+    "name": "robot_fetch",
+    "action_normalize": false,
+    "self_collisions": true,
+    "grasping_mode": "physical",
+    "grasping_direction": "lower",
+    "default_reset_mode": "tuck",
+    "obs_modalities": [
+      "proprio",
+      "rgb",
+      "depth_linear",
+      "seg_instance"
+    ],
+    "proprio_obs": [
+      "dd_base_lin_vel",
+      "dd_base_ang_vel",
+      "arm_0_qpos",
+      "arm_0_qvel",
+      "eef_0_pos",
+      "eef_0_quat",
+      "gripper_0_qpos",
+      "gripper_0_qvel",
+      "trunk_qpos",
+      "trunk_qvel",
+      "camera_qpos",
+      "camera_qvel"
+    ],
+    "sensor_config": {
+      "VisionSensor": {
+        "sensor_kwargs": {
+          "image_height": 256,
+          "image_width": 256
+        }
+      }
+    },
+    "controller_config": {
+      "base": {
+        "name": "DifferentialDriveController"
+      },
+      "trunk": {
+        "name": "JointController",
+        "motor_type": "position",
+        "command_input_limits": null,
+        "command_output_limits": null,
+        "use_impedances": false,
+        "use_delta_commands": false
+      },
+      "camera": {
+        "name": "JointController",
+        "motor_type": "position",
+        "command_input_limits": null,
+        "command_output_limits": null,
+        "use_impedances": false,
+        "use_delta_commands": false
+      },
+      "arm_0": {
+        "name": "JointController",
+        "motor_type": "position",
+        "command_input_limits": null,
+        "command_output_limits": null,
+        "use_impedances": false,
+        "use_delta_commands": false
+      },
+      "gripper_0": {
+        "name": "MultiFingerGripperController",
+        "mode": "smooth",
+        "command_input_limits": "default",
+        "command_output_limits": "default"
+      }
+    }
+  }
+}

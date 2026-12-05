@@ -13,6 +13,7 @@ from contextlib import nullcontext
 from fetch_dispose_catalog import ROOT, read, save, episode_protocol
 from fetch_dispose_timing import WallClockBudget, WallClockExpired, wall_clock_protocol
 from fetch_dispose_tracks import protocol_for_track, infer_track, normalize_track, track_name
+from fetch_dispose_robot_profiles import load_robot_profile
 
 
 def find_episodes(root):
@@ -26,23 +27,46 @@ def find_episodes(root):
     return episodes
 
 
-def validate_observation(observation):
+def validate_observation(observation, action_spec=None):
+    """Validate the native embodiment schema; historical observations retain R1Pro rules."""
     import numpy as np
-    if set(observation["rgb"])!={"head","left_wrist","right_wrist"}:
-        raise ValueError("Missing robot camera")
-    for name,image in observation["rgb"].items():
-        if image.shape!=(256,256,3) or image.dtype!=np.uint8:
+    schema=observation.get("embodiment")
+    images=observation["rgb"]
+    if schema is None:
+        if set(images)!={"head","left_wrist","right_wrist"}:
+            raise ValueError("Missing R1Pro robot camera")
+        primary="head";proprio_dimension=61
+        expected_shapes={name:(256,256,3) for name in images}
+    else:
+        if not isinstance(schema.get("embodiment_id"),str) or not schema['embodiment_id']:
+            raise ValueError("Missing embodiment ID")
+        primary=schema["primary_camera"]
+        expected_shapes={name:tuple(shape) for name,shape in schema["cameras"].items()}
+        proprio_dimension=schema["proprio"]["dimension"]
+        if not images or set(images)!=set(expected_shapes) or primary not in images:
+            raise ValueError("Camera observations differ from the embodiment schema")
+        if action_spec is not None:
+            if (action_spec.get("embodiment_id")!=schema['embodiment_id'] or
+                    action_spec['dimension']!=schema['action_dimension']):
+                raise ValueError("Observation and action embodiments differ")
+    for name,image in images.items():
+        if (image.shape!=expected_shapes[name] or image.ndim!=3 or image.shape[-1]!=3
+                or min(image.shape[:2])<1 or image.dtype!=np.uint8):
             raise ValueError(f"Invalid RGB observation: {name}")
-    if observation["head_depth"].shape!=(256,256) or not np.any(
+    if observation["head_depth"].shape!=images[primary].shape[:2] or not np.any(
             np.isfinite(observation["head_depth"]) & (observation["head_depth"]>0)):
-        raise ValueError("Invalid head depth observation")
-    for key,shape in [("proprio",(61,)),("relative_odometry",(3,))]:
+        raise ValueError("Invalid primary-camera depth observation")
+    for key,shape in [("proprio",(proprio_dimension,)),("relative_odometry",(3,))]:
         if observation[key].shape!=shape or not np.isfinite(observation[key]).all():
             raise ValueError(f"Invalid observation: {key}")
-    for key,shape in [("K",(3,3)),("rotation",(3,3)),("position",(3,))]:
-        value=observation["head_camera"][key]
-        if value.shape!=shape or not np.isfinite(value).all():
-            raise ValueError(f"Invalid camera calibration: {key}")
+    calibrations=observation.get("camera_calibration",{primary:observation["head_camera"]})
+    if schema is not None and set(calibrations)!=set(images):
+        raise ValueError("Missing native camera calibration")
+    for name,calibration in calibrations.items():
+        for key,shape in [("K",(3,3)),("rotation",(3,3)),("position",(3,))]:
+            value=calibration[key]
+            if value.shape!=shape or not np.isfinite(value).all():
+                raise ValueError(f"Invalid camera calibration: {name}/{key}")
 
 
 def close_simulator(env):
@@ -55,9 +79,12 @@ def close_simulator(env):
 def run_episode(args,episode,out,env=None):
     """Shared single-run and batch test path. Batch reuse only changes reset cost."""
     out=Path(out).resolve();out.mkdir(parents=True,exist_ok=False)
-    report=dict(episode_id=read(episode/"episode.json")["episode_id"],status="loading",success=False,
+    episode_data=read(episode/"episode.json")
+    report=dict(episode_id=episode_data["episode_id"],status="loading",success=False,
                 mode="smoke" if args.smoke else "policy",policy=args.policy,runtime={})
     protocol=protocol_for_track(episode_protocol(episode),getattr(args,'track',None))
+    robot_profile=load_robot_profile(episode_data.get('robot_profile',protocol.get('robot_profile','r1pro')))
+    report.update(embodiment_id=robot_profile.profile_id,robot_model=robot_profile.model)
     wall_seconds=getattr(args,'max_wall_seconds',None)
     if not args.smoke and wall_seconds is None and protocol.get('timing_mode')=='wall_clock':
         wall_seconds=protocol['constraints']['max_wall_seconds']
@@ -92,7 +119,9 @@ def run_episode(args,episode,out,env=None):
                        max_wall_seconds=wall_seconds,protocol_override=protocol)
         observation=env.observe();spec=env.action_spec()
         if env.floor_check is not None:report["single_floor_check"]=env.floor_check
-        validate_observation(observation)
+        validate_observation(observation,spec)
+        report.update(embodiment_id=spec['embodiment_id'],robot_model=spec['robot_model'],
+                      observation_schema=observation['embodiment'])
         report["loaded_pose_errors"]=env.loaded_pose_errors()
         if max(report["loaded_pose_errors"].values())>1e-4:
             raise ValueError("Restored scene state differs from the saved episode")
@@ -105,7 +134,7 @@ def run_episode(args,episode,out,env=None):
             report["initial_visibility_pixels"]=env.initial_visibility()
             if any(n for camera in report["initial_visibility_pixels"].values() for n in camera.values()):
                 raise ValueError("Target or bin is visible at the initialized robot pose")
-        if spec["dimension"]!=23:raise ValueError("Invalid R1Pro action schema")
+        if spec["dimension"]!=env.robot.action_dim:raise ValueError("Native action schema differs from the robot")
         interrupt_request=[]
         def interrupted(signum,frame):
             # Kit can swallow exceptions raised inside its Python callbacks.
@@ -181,7 +210,7 @@ def run_episode(args,episode,out,env=None):
                                     relative_odometry=observation["relative_odometry"])
                 report.update(info,steps=env.steps,phase=decision.get('phase','POLICY'));save(out/"result.json",report)
             if done:
-                validate_observation(observation)
+                validate_observation(observation,spec)
                 if args.smoke:
                     report["maximum_hold_drift_m"]=drifts
                     if max(drifts.values())>.05:raise ValueError("More than 5 cm drift during the hold test")

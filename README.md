@@ -2,7 +2,9 @@
 
 **600 indoor layouts for mobile object search, grasping and disposal.**
 
-Find2Act-Bench combines **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds** with the Galaxea R1Pro. Both tracks share the same 600 layouts and task IDs. Release **v1.0.2** uses benchmark protocol **1.0.0**.
+Find2Act-Bench defines mobile-manipulation tasks across **20 single-floor BEHAVIOR-1K scenes × 10 object categories × 3 placement seeds**. Both tracks share the same 600 layouts and task IDs. The stable release **v1.0.2** provides the Galaxea R1Pro reference implementation with benchmark protocol **1.0.0**.
+
+This development branch adds **robot profiles** for native initialization, cameras, proprioception, controller actions and embodiment-specific scoring, with R1Pro and Fetch configurations. See [robot embodiments and integration](docs/EMBODIMENTS.md).
 
 ![Find2Act-Bench schematic overview: search, navigate to a graspable pose, grasp and lift, then finish V1 with a stable hold or continue V2 through bin search, transport and disposal.](docs/images/find2act-overview.png)
 

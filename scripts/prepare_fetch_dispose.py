@@ -2,6 +2,7 @@
 import argparse
 import copy
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -15,11 +16,111 @@ from run_fetch_dispose_generation import free_mib, stop_child
 from export_fetch_dispose_recipes import restore_background_values
 
 
-def completed_scene_report(tests, scene, rows, allow_failed=False):
+def preparation_protocol(protocol, profile):
+    """Keep the world recipe fixed while describing its native robot binding."""
+    result=copy.deepcopy(protocol)
+    result.update(robot=profile.model,embodiment_id=profile.profile_id,
+                  robot_profile=profile.to_dict())
+    return result
+
+
+def validate_recipe_robot_binding(protocol, profile):
+    """Stored joints and articulation roots are reusable only for their model."""
+    if profile.initialization=='stored_recipe' and profile.model!=protocol.get('robot','r1pro'):
+        raise ValueError('Stored recipe joints/root belong to a different robot model; use model_default')
+
+
+def save_preparation_protocol(directory, protocol):
+    """A task root belongs to one embodiment, including resumed preparation."""
+    directory=Path(directory)
+    path=directory/'protocol.json'
+    if path.exists():
+        from fetch_dispose_robot_profiles import load_robot_profile
+        previous=read(path)
+        old=load_robot_profile(previous.get('robot_profile',previous.get('robot','r1pro')))
+        if old.profile_id!=protocol['embodiment_id']:
+            raise ValueError('Use a separate task directory for each robot profile')
+    save(path,protocol)
+    save(directory/'robot_profile.json',protocol['robot_profile'])
+
+
+def plain_values(value):
+    return value.tolist() if hasattr(value,'tolist') else list(value)
+
+
+def upright_yaw_quaternion(quaternion):
+    """Copy the common start heading without copying reference-body roll/pitch."""
+    x,y,z,w=[float(v) for v in quaternion]
+    yaw=math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
+    return [0.,0.,math.sin(yaw/2),math.cos(yaw/2)]
+
+
+def floor_height_from_hits(hits, floor_paths):
+    """Select an upward-facing floor hit, rather than a chair or robot surface."""
+    heights=[]
+    for hit in hits:
+        if not hit.get('hit') or not any(
+                hit.get('rigidBody','').startswith(path+'/') or hit.get('rigidBody','')==path
+                for path in floor_paths):continue
+        if float(hit['normal'][2])>.5:heights.append(float(hit['position'][2]))
+    if not heights:raise ValueError('The shared robot start has no supporting floor')
+    return max(heights)
+
+
+def initialize_robot_for_recipe(robot, row, profile, canonical_qpos, base_ground_offset,
+                                ground_z, tensor, place_world_objects=None):
+    """Initialize a body once; never assign another body's joints or root frame."""
+    if profile.initialization=='stored_recipe':
+        # Preserve the reference ordering: its virtual base joints are relative
+        # to the recorded articulation root, not a replacement root at A.
+        robot.set_position_orientation(*[tensor(x) for x in row['robot_pose']])
+        robot.keep_still()
+        if place_world_objects is not None:place_world_objects()
+        robot.set_joint_positions(tensor(row['robot_qpos']))
+        robot.set_joint_velocities(tensor([0.]*len(row['robot_qpos'])))
+        return dict(source='stored_recipe')
+    if profile.initialization!='model_default':
+        raise ValueError('Unsupported robot initialization mode')
+    if place_world_objects is not None:place_world_objects()
+    robot.set_joint_positions(tensor(canonical_qpos))
+    robot.set_joint_velocities(tensor([0.]*len(canonical_qpos)))
+    position=[float(row['robot_pose'][0][0]),float(row['robot_pose'][0][1]),
+              float(ground_z)+float(base_ground_offset)+.005]
+    orientation=upright_yaw_quaternion(row['robot_pose'][1])
+    robot.set_position_orientation(tensor(position),tensor(orientation))
+    robot.keep_still()
+    return dict(source='native_model_reset_and_shared_start_xy_yaw',
+                floor_z_m=float(ground_z),base_to_bottom_m=float(base_ground_offset),
+                ground_clearance_m=.005,xy_yaw_relocated=False)
+
+
+def prepared_episode_metadata(row, robot, profile, initialization):
+    result=dict(row,status='initialized',robot_tested=False,
+                ground_truth_fields_evaluator_only=True,initialization='public_placement_recipe',
+                floor_id=0,embodiment_id=profile.profile_id,robot_profile=profile.to_dict(),
+                robot_initialization=initialization)
+    if profile.initialization=='model_default':
+        result['reference_start_pose']=copy.deepcopy(row['robot_pose'])
+        result['robot_pose']=[plain_values(v) for v in robot.get_position_orientation()]
+        result['robot_qpos']=plain_values(robot.get_joint_positions())
+        result['robot_root_pose']=[plain_values(v) for v in robot.root_link.get_position_orientation()]
+        result['reference_geodesics']=copy.deepcopy(row.get('reference_geodesics',dict(
+            embodiment=row.get('embodiment_id','r1pro'),
+            search_m=row.get('search_geodesic_m'),transport_m=row.get('transport_geodesic_m'))))
+        result['search_geodesic_m']=None
+        result['transport_geodesic_m']=None
+    if hasattr(robot,'joints'):result['robot_joint_names']=list(robot.joints)
+    return result
+
+
+def completed_scene_report(tests, scene, rows, allow_failed=False, embodiment_id=None):
     """Reuse finished checks, retaining every failure; never skip a partial scene."""
     folder=Path(tests)/scene;path=folder/'summary.json'
     if not path.exists():return None
     report=read(path)
+    if embodiment_id is not None:
+        from fetch_dispose_robot_profiles import load_robot_profile
+        if report.get('embodiment_id',load_robot_profile('r1pro').profile_id)!=embodiment_id:return None
     accepted={'passed','failed'} if allow_failed else {'passed'}
     if report.get('status') not in accepted:return None
     expected={r['episode_id'] for r in rows if r['scene']==scene}
@@ -43,12 +144,14 @@ def prepare_scene(args,data):
     import omnigibson as og
     from omnigibson.macros import gm
     from omnigibson.utils.config_utils import TorchEncoder
-    from fetch_dispose_probe import robot_config
+    from fetch_dispose_robot_profiles import load_robot_profile
     from fetch_dispose_floors import metadata_check, runtime_check
     from fetch_dispose_env import FetchDisposeEnv
     from run_fetch_dispose import run_episode, close_simulator
 
-    protocol=data["protocol"];scene_name=args.scene
+    profile=load_robot_profile(getattr(args,'robot_profile','r1pro'))
+    validate_recipe_robot_binding(data['protocol'],profile)
+    protocol=preparation_protocol(data["protocol"],profile);scene_name=args.scene
     rows=[r for r in data["episodes"] if r["scene"]==scene_name]
     if args.episodes:
         requested=set(args.episodes)
@@ -57,7 +160,7 @@ def prepare_scene(args,data):
     out=Path(args.output).resolve()/scene_name
     tests=Path(args.validation_output).resolve()/scene_name
     out.mkdir(parents=True,exist_ok=False);tests.mkdir(parents=True,exist_ok=False)
-    save(out/"protocol.json",protocol)
+    save_preparation_protocol(out,protocol)
     floor=metadata_check(scene_name)
     if not floor["metadata_passed"]:raise ValueError(floor)
     source=read(ASSETS/"scenes"/scene_name/"json"/f"{scene_name}_best.json")
@@ -72,16 +175,20 @@ def prepare_scene(args,data):
                   model=protocol["initial_bin_model"]["model"],position=[100.,100.,-10.])]
     objects += [dict(type="DatasetObject",name=f"benchmark_{c}",category=c,model=m,
                      position=[105.+i,100.,-10.]) for i,(c,m) in enumerate(models.items())]
-    cfg=robot_config();cfg["obs_modalities"]=["proprio","rgb","depth_linear","seg_instance"]
+    cfg=profile.robot_config();cfg["obs_modalities"]=["proprio","rgb","depth_linear","seg_instance"]
     # R1Pro's first joints encode a mobile base relative to its articulation
     # root. Replacing that root with the desired base pose applies the offset twice.
-    if "robot_root_pose" in rows[0]:
+    if profile.initialization=='stored_recipe' and "robot_root_pose" in rows[0]:
         cfg["position"],cfg["orientation"]=rows[0]["robot_root_pose"]
         if any(r.get("robot_root_pose")!=rows[0]["robot_root_pose"] for r in rows):
             raise ValueError("Recipes in one scene must share the recorded robot root frame")
+    elif profile.initialization=='model_default':
+        # Stage a new body away from furniture until its native reset posture
+        # and shared start pose have been assigned during initialization.
+        cfg.update(position=[110.,110.,1.],orientation=[0.,0.,0.,1.])
     gm.HEADLESS=True;gm.RENDER_VIEWER_CAMERA=True;gm.USE_GPU_DYNAMICS=False;gm.ENABLE_TRANSITION_RULES=False
     env=wrapper=None
-    summary=dict(scene=scene_name,status="loading",total=len(rows),passed=0,failed=0,episodes=[])
+    summary=dict(scene=scene_name,embodiment_id=profile.profile_id,status="loading",total=len(rows),passed=0,failed=0,episodes=[])
     save(tests/"summary.json",summary)
     try:
         env=og.Environment(configs=dict(env=dict(action_frequency=30,rendering_frequency=30,physics_frequency=120),
@@ -89,6 +196,11 @@ def prepare_scene(args,data):
             robots=[cfg],objects=objects))
         scene,robot=env.scene,env.robots[0][0]
         floor.update(runtime_check(scene));save(out/"floor_check.json",floor)
+        canonical_qpos=plain_values(robot.reset_joint_pos) if profile.initialization=='model_default' else None
+        base_ground_offset=(float(robot.get_position_orientation()[0][2])-float(robot.aabb[0][2])
+                            if profile.initialization=='model_default' else None)
+        floor_paths=[obj.prim_path for obj in scene.objects if obj.category=='floors']
+        tensor=lambda value:torch.tensor(value,dtype=torch.float32)
         initial=copy.deepcopy(og.sim.dump_state())
         for row in rows:
             og.sim.load_state(copy.deepcopy(initial))
@@ -103,12 +215,20 @@ def prepare_scene(args,data):
                 if "joint_positions" in values:
                     obj.set_joint_positions(torch.tensor(values["joint_positions"],dtype=torch.float32))
                     obj.set_joint_velocities(torch.zeros_like(obj.get_joint_positions()))
-            for key,name in [("robot",robot.name),("target",row["target_name"]),("bin",row["bin_name"])]:
-                obj=scene.object_registry("name",name)
-                obj.set_position_orientation(*[torch.tensor(x,dtype=torch.float32) for x in row[key+"_pose"]])
-                obj.keep_still()
-            robot.set_joint_positions(torch.tensor(row["robot_qpos"],dtype=torch.float32))
-            robot.set_joint_velocities(torch.zeros_like(robot.get_joint_positions()))
+            def place_world_objects():
+                for key,name in [("target",row["target_name"]),("bin",row["bin_name"])]:
+                    obj=scene.object_registry("name",name)
+                    obj.set_position_orientation(*[tensor(x) for x in row[key+"_pose"]])
+                    obj.keep_still()
+            ground_z=None
+            if profile.initialization=='model_default':
+                from omnigibson.utils.sampling_utils import raytest
+                x,y=row['robot_pose'][0][:2]
+                low,high=floor['floor_top_z_range_m']
+                hits=raytest([x,y,high+.5],[x,y,low-.5],only_closest=False)
+                ground_z=floor_height_from_hits(hits,floor_paths)
+            initialization=initialize_robot_for_recipe(
+                robot,row,profile,canonical_qpos,base_ground_offset,ground_z,tensor,place_world_objects)
             # Snapshot creation is initialization. The subsequent test uses only real hold actions.
             state=scene.save(as_dict=True)
             for category in models:
@@ -118,8 +238,7 @@ def prepare_scene(args,data):
                 state["state"]["registry"]["object_registry"].pop(name,None)
             episode=out/row["episode_id"];episode.mkdir()
             (episode/"scene.json").write_text(json.dumps(state,cls=TorchEncoder))
-            saved=dict(row,status="initialized",robot_tested=False,ground_truth_fields_evaluator_only=True,
-                       initialization="public_placement_recipe",floor_id=0)
+            saved=prepared_episode_metadata(row,robot,profile,initialization)
             save(episode/"episode.json",saved)
         test_args=SimpleNamespace(smoke=True,policy=None,policy_config=None,max_seconds=600.)
         wrapper=FetchDisposeEnv(out/rows[0]["episode_id"],max_seconds=2.,environment=env)
@@ -147,8 +266,11 @@ def prepare_all(args,data):
         return prepare_parallel(args,data)
     out=Path(args.output).resolve();out.mkdir(parents=True,exist_ok=args.resume)
     tests=Path(args.validation_output).resolve();tests.mkdir(parents=True,exist_ok=args.resume)
-    protocol=data["protocol"];save(out/"protocol.json",protocol)
-    summary=dict(status="running",total=len(data["episodes"]),passed=0,failed=0,not_tested=len(data["episodes"]),scenes=[])
+    from fetch_dispose_robot_profiles import load_robot_profile
+    profile=load_robot_profile(getattr(args,'robot_profile','r1pro'))
+    validate_recipe_robot_binding(data['protocol'],profile)
+    protocol=preparation_protocol(data['protocol'],profile);save_preparation_protocol(out,protocol)
+    summary=dict(status="running",embodiment_id=profile.profile_id,total=len(data["episodes"]),passed=0,failed=0,not_tested=len(data["episodes"]),scenes=[])
     save(tests/"process.json",dict(pid=os.getpid()))
     child=None
     def interrupted(signum,frame):raise KeyboardInterrupt(f"Received signal {signum}")
@@ -158,7 +280,8 @@ def prepare_all(args,data):
             result=tests/scene/"summary.json"
             row=dict(scene=scene,status="running")
             summary["scenes"].append(row)
-            previous=completed_scene_report(tests,scene,data['episodes'],args.continue_on_failure) if args.resume else None
+            previous=completed_scene_report(tests,scene,data['episodes'],args.continue_on_failure,
+                                            profile.profile_id) if args.resume else None
             if previous is not None:
                 report=previous;row.update(status=report['status'],passed=report['passed'],failed=report['failed'])
             else:
@@ -170,7 +293,8 @@ def prepare_all(args,data):
                     summary["status"]="insufficient_free_disk_space";break
                 cmd=["bash",str(ROOT/"scripts/behavior6_python.sh"),str(Path(__file__).resolve()),
                      "--recipes",str(Path(args.recipes).resolve()),"--output",str(out),
-                     "--validation-output",str(tests),"--scene",scene]
+                     "--validation-output",str(tests),"--scene",scene,
+                     "--robot-profile",str(out/'robot_profile.json')]
                 child_env=os.environ.copy();child_env.update(OMP_NUM_THREADS="4",MKL_NUM_THREADS="4",OPENBLAS_NUM_THREADS="4")
                 with (tests/(scene+".log")).open("w") as log:
                     child=subprocess.Popen(cmd,cwd=ROOT,env=child_env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
@@ -187,7 +311,7 @@ def prepare_all(args,data):
                             if report.get('status') in ('passed','failed'):
                                 if completed_at is None:completed_at=time.monotonic()
                                 if time.monotonic()-completed_at>=60:
-                                    complete=completed_scene_report(tests,scene,data['episodes'],True)
+                                    complete=completed_scene_report(tests,scene,data['episodes'],True,profile.profile_id)
                                     if complete is not None:
                                         row['cleanup_issue']='Simulator did not exit within 60 seconds after all checks finished; terminated own worker.'
                                         stop_child(child);break
@@ -198,7 +322,7 @@ def prepare_all(args,data):
                     row["returncode"]=child.wait()
                 if result.exists():
                     report=read(result);row.update(passed=report["passed"],failed=report["failed"])
-                complete=completed_scene_report(tests,scene,data['episodes'],True) if row.get('cleanup_issue') else None
+                complete=completed_scene_report(tests,scene,data['episodes'],True,profile.profile_id) if row.get('cleanup_issue') else None
                 if complete is not None:
                     row['status']=complete['status']
                 else:
@@ -223,14 +347,18 @@ def prepare_parallel(args,data):
     """Run at most two independent scenes when their shared GPU budget fits."""
     out=Path(args.output).resolve();out.mkdir(parents=True,exist_ok=args.resume)
     tests=Path(args.validation_output).resolve();tests.mkdir(parents=True,exist_ok=args.resume)
-    protocol=data["protocol"];save(out/"protocol.json",protocol)
-    summary=dict(status="running",total=len(data["episodes"]),passed=0,failed=0,
+    from fetch_dispose_robot_profiles import load_robot_profile
+    profile=load_robot_profile(getattr(args,'robot_profile','r1pro'))
+    validate_recipe_robot_binding(data['protocol'],profile)
+    protocol=preparation_protocol(data['protocol'],profile);save_preparation_protocol(out,protocol)
+    summary=dict(status="running",embodiment_id=profile.profile_id,total=len(data["episodes"]),passed=0,failed=0,
                  not_tested=len(data["episodes"]),scenes=[])
     save(tests/"process.json",dict(pid=os.getpid()))
     pending=[];active=[]
     for scene in protocol["test_scene_candidates"]:
         result=tests/scene/"summary.json"
-        previous=completed_scene_report(tests,scene,data['episodes'],args.continue_on_failure) if args.resume else None
+        previous=completed_scene_report(tests,scene,data['episodes'],args.continue_on_failure,
+                                        profile.profile_id) if args.resume else None
         if previous is not None:
             report=previous
             summary["scenes"].append(dict(scene=scene,status=report['status'],passed=report['passed'],failed=report['failed']))
@@ -285,7 +413,8 @@ def prepare_parallel(args,data):
                     row=pending.pop(index);scene=row["scene"]
                     cmd=["bash",str(ROOT/"scripts/behavior6_python.sh"),str(Path(__file__).resolve()),
                          "--recipes",str(Path(args.recipes).resolve()),"--output",str(out),
-                         "--validation-output",str(tests),"--scene",scene]
+                         "--validation-output",str(tests),"--scene",scene,
+                         "--robot-profile",str(out/'robot_profile.json')]
                     child_env=os.environ.copy();child_env.update(OMP_NUM_THREADS="4",MKL_NUM_THREADS="4",OPENBLAS_NUM_THREADS="4")
                     log=(tests/(scene+".log")).open("w")
                     child=subprocess.Popen(cmd,cwd=ROOT,env=child_env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
@@ -308,6 +437,8 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--recipes",required=True);p.add_argument("--output",required=True)
     p.add_argument("--validation-output",required=True);p.add_argument("--scene")
+    p.add_argument('--robot-profile',default='r1pro',
+                   help='Built-in robot profile ID or custom profile JSON; use separate output roots per embodiment')
     p.add_argument("--episodes",nargs="+",help="Rebuild and check selected episode IDs in one --scene")
     p.add_argument("--resume",action="store_true")
     p.add_argument('--continue-on-failure',action='store_true',

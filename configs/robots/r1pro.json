@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "profile_id": "r1pro",
+  "model": "r1pro",
+  "initialization": "stored_recipe",
+  "camera_tokens": {
+    "head": "zed_link",
+    "left_wrist": "left_realsense_link",
+    "right_wrist": "right_realsense_link"
+  },
+  "primary_camera": "head",
+  "proprio_groups": [
+    "base_qvel",
+    "arm_left_qpos",
+    "arm_left_qvel",
+    "eef_left_pos",
+    "eef_left_quat",
+    "gripper_left_qpos",
+    "gripper_left_qvel",
+    "arm_right_qpos",
+    "arm_right_qvel",
+    "eef_right_pos",
+    "eef_right_quat",
+    "gripper_right_qpos",
+    "gripper_right_qvel",
+    "trunk_qpos",
+    "trunk_qvel"
+  ],
+  "arm_names": [
+    "left",
+    "right"
+  ],
+  "expected_action_dim": 23,
+  "expected_proprio_dim": 61,
+  "grippers": {
+    "gripper_left": {
+      "close_direction": "lower",
+      "close_threshold": -0.5,
+      "open_threshold": 0.5
+    },
+    "gripper_right": {
+      "close_direction": "lower",
+      "close_threshold": -0.5,
+      "open_threshold": 0.5
+    }
+  },
+  "robot_config": {
+    "model": "r1pro",
+    "name": "robot_r1",
+    "action_normalize": false,
+    "self_collisions": true,
+    "obs_modalities": [
+      "proprio",
+      "rgb",
+      "depth_linear",
+      "seg_instance"
+    ],
+    "proprio_obs": [
+      "base_qvel",
+      "arm_left_qpos",
+      "arm_left_qvel",
+      "eef_left_pos",
+      "eef_left_quat",
+      "gripper_left_qpos",
+      "gripper_left_qvel",
+      "arm_right_qpos",
+      "arm_right_qvel",
+      "eef_right_pos",
+      "eef_right_quat",
+      "gripper_right_qpos",
+      "gripper_right_qvel",
+      "trunk_qpos",
+      "trunk_qvel"
+    ],
+    "grasping_mode": "physical",
+    "sensor_config": {
+      "VisionSensor": {
+        "sensor_kwargs": {
+          "image_height": 256,
+          "image_width": 256
+        }
+      }
+    },
+    "controller_config": {
+      "arm_left": {
+        "name": "JointController",
+        "motor_type": "position",
+        "pos_kp": 150,
+        "command_input_limits": null,
+        "command_output_limits": null,
+        "use_impedances": false,
+        "use_delta_commands": false
+      },
+      "arm_right": {
+        "name": "JointController",
+        "motor_type": "position",
+        "pos_kp": 150,
+        "command_input_limits": null,
+        "command_output_limits": null,
+        "use_impedances": false,
+        "use_delta_commands": false
+      },
+      "gripper_left": {
+        "name": "MultiFingerGripperController",
+        "mode": "smooth",
+        "command_input_limits": "default",
+        "command_output_limits": "default"
+      },
+      "gripper_right": {
+        "name": "MultiFingerGripperController",
+        "mode": "smooth",
+        "command_input_limits": "default",
+        "command_output_limits": "default"
+      },
+      "base": {
+        "name": "HolonomicBaseJointController",
+        "motor_type": "velocity",
+        "vel_kp": 150,
+        "command_input_limits": [
+          [
+            -1.0,
+            -1.0,
+            -1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0
+          ]
+        ],
+        "command_output_limits": [
+          [
+            -0.75,
+            -0.75,
+            -1.0
+          ],
+          [
+            0.75,
+            0.75,
+            1.0
+          ]
+        ],
+        "use_impedances": false
+      },
+      "trunk": {
+        "name": "JointController",
+        "motor_type": "position",
+        "pos_kp": 150,
+        "command_input_limits": null,
+        "command_output_limits": null,
+        "use_impedances": false,
+        "use_delta_commands": false
+      },
+      "camera": {
+        "name": "NullJointController"
+      }
+    },
+    "reset_joint_pos": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.025,
+      -1.45,
+      -0.47,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.05,
+      0.05,
+      0.05,
+      0.05
+    ],
+    "position": [
+      -2.0,
+      1.25,
+      0.0
+    ],
+    "orientation": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  }
+}

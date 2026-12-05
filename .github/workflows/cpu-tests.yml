@@ -25,3 +25,6 @@ jobs:
           test_fetch_dispose_submission
           test_fetch_dispose_wall_clock
           test_fetch_dispose_release
+          test_fetch_dispose_robot_profiles
+          test_fetch_dispose_embodiment_interface
+          test_fetch_dispose_embodiment_prepare

@@ -18,6 +18,8 @@ from export_fetch_dispose_recipes import restore_background_values
 from fetch_dispose_floors import runtime_check
 from fetch_dispose_probe import arr, camera
 from fetch_dispose_evaluator import Evaluator, Frame
+from fetch_dispose_robot_profiles import (load_robot_profile, bind_cameras, validate_native_action,
+    native_action_spec, proprioception_spec, gripper_group_for_arm, gripper_is_closed)
 
 
 class FetchDisposeEnv:
@@ -46,6 +48,10 @@ class FetchDisposeEnv:
         self.directory = Path(episode_directory).resolve()
         self.episode = read(self.directory/"episode.json")
         self.protocol = deepcopy(protocol_override) if protocol_override is not None else episode_protocol(self.directory)
+        profile=load_robot_profile(self.episode.get("robot_profile",self.protocol.get("robot_profile","r1pro")))
+        if hasattr(self,"profile") and self.profile.profile_id!=profile.profile_id:
+            raise ValueError("Start a new simulator process when changing robot profiles")
+        self.profile=profile
         self.instruction = self.episode["instruction"]
         if self.protocol.get("completion_mode") == "grasp_lift_hold":
             label = self.protocol["categories"][self.episode["category"]]
@@ -83,9 +89,11 @@ class FetchDisposeEnv:
         for name, (group, index) in self.robot.controllers.items():
             self.hold[self.robot.controller_action_idx[name]] = ControllerView.compute_no_op_action(group,index)
         self.hold[self.robot.controller_action_idx["base"]] = 0.
-        self.cameras = {}
-        for key, part in [("head", "zed_link"), ("left_wrist", "left_realsense_link"), ("right_wrist", "right_realsense_link")]:
-            self.cameras[key] = next(sensor for name, sensor in self.robot.sensors.items() if part in name)
+        self.cameras = bind_cameras(self.robot.sensors,self.profile)
+        self.primary_camera = self.profile.primary_camera
+        self.proprio_schema = proprioception_spec(self.profile,self.robot)
+        # Keep native camera names, dimensions and joint values. Missing wrists
+        # are not fabricated for single-arm or body-camera embodiments.
         self.volumes = [link for link in self.bin.links.values()
                         if link.is_meta_link and link.meta_link_type in ("fillable", "openfillable")]
         if not self.volumes: raise ValueError("Bin has no fillable volume")
@@ -146,9 +154,7 @@ class FetchDisposeEnv:
         return errors
 
     def action_spec(self):
-        return dict(dimension=self.robot.action_dim, normalize=False,
-                    indices={k:v.tolist() for k,v in self.robot.controller_action_idx.items()},
-                    hold_action=self.hold.numpy().copy(), action_frequency_hz=30)
+        return native_action_spec(self.profile,self.robot,self.hold.numpy().copy())
 
     def initial_visibility(self):
         """Initialization validation only; segmentation never enters policy observations."""
@@ -167,25 +173,29 @@ class FetchDisposeEnv:
                     bin_on_floor=abs(float(self.bin.aabb[0][2]))<=.04)
 
     def observe(self):
-        """Public observations only: no target/bin pose, segmentation, or global map."""
-        images = {}
-        for key, sensor in self.cameras.items():
-            data, _ = sensor.get_obs()
-            images[key] = arr(data["rgb"])[..., :3].copy()
-            if key == "head":
-                depth = arr(data["depth_linear"]).copy()
+        """Native public sensors and robot schema; target/bin truth stays in evaluation."""
+        images = {};calibrations = {};depth = None
         self.refresh_handles()
         position, quaternion = self.robot.get_position_orientation()
         local = self.origin_rotation.T @ (position-self.origin)
         dyaw = float(T.quat2euler(quaternion)[2])-self.origin_yaw
-        head = self.cameras["head"]; cp, cq = head.get_position_orientation()
-        return dict(rgb=images, head_depth=depth,
-                    proprio=arr(self.robot.get_proprioception()[0]).copy(),
-                    relative_odometry=np.array([float(local[0]), float(local[1]), math.atan2(math.sin(dyaw),math.cos(dyaw))],dtype=np.float32),
-                    head_camera=dict(K=arr(head.intrinsic_matrix).copy(),
-                        position=arr(self.origin_rotation.T @ (cp-self.origin)).copy(),
-                        rotation=arr(self.origin_rotation.T @ T.quat2mat(cq)).copy()),
-                    instruction=self.instruction, time_s=self.steps*self.dt)
+        for key,sensor in self.cameras.items():
+            data,_=sensor.get_obs()
+            images[key]=arr(data["rgb"])[...,:3].copy()
+            if key==self.primary_camera:
+                depth=arr(data["depth_linear"]).copy()
+            cp,cq=sensor.get_position_orientation()
+            calibrations[key]=dict(K=arr(sensor.intrinsic_matrix).copy(),
+                position=arr(self.origin_rotation.T @ (cp-self.origin)).copy(),
+                rotation=arr(self.origin_rotation.T @ T.quat2mat(cq)).copy())
+        proprio=arr(self.robot.get_proprioception()[0]).copy()
+        schema=dict(embodiment_id=self.profile.profile_id,robot_model=self.profile.model,
+            primary_camera=self.primary_camera,cameras={k:list(v.shape) for k,v in images.items()},
+            proprio=self.proprio_schema,action_dimension=self.robot.action_dim)
+        return dict(rgb=images,head_depth=depth,proprio=proprio,
+            relative_odometry=np.array([float(local[0]),float(local[1]),math.atan2(math.sin(dyaw),math.cos(dyaw))],dtype=np.float32),
+            head_camera=calibrations[self.primary_camera],camera_calibration=calibrations,
+            embodiment=schema,instruction=self.instruction,time_s=self.steps*self.dt)
 
     def geometry_inside(self):
         points = [link.visual_boundary_points_world for link in self.target.links.values() if not link.is_meta_link]
@@ -198,18 +208,18 @@ class FetchDisposeEnv:
         return bool(inside.all())
 
     def step(self, action, stop=False):
-        action = torch.as_tensor(action, dtype=torch.float32)
-        if tuple(action.shape)!=(23,) or not torch.isfinite(action).all():
-            raise ValueError("Expected a finite 23-dimensional R1Pro action")
+        action = torch.as_tensor(validate_native_action(action,self.robot.action_dim),dtype=torch.float32)
         if self.evaluator.done: raise RuntimeError("Episode already ended")
         newly_closed = []
         for arm in self.robot.arm_names:
-            index = int(self.robot.controller_action_idx[f"gripper_{arm}"][0])
-            if action[index] <= -.5:
-                if not self.closed[arm]: newly_closed.append(arm)
-                self.closed[arm] = True
-            elif action[index] >= .5:
-                self.closed[arm] = False
+            group=gripper_group_for_arm(self.profile,arm,self.robot.controller_action_idx)
+            index=int(self.robot.controller_action_idx[group][0])
+            closed=gripper_is_closed(self.profile,group,float(action[index]))
+            if closed is True:
+                if not self.closed[arm]:newly_closed.append(arm)
+                self.closed[arm]=True
+            elif closed is False:
+                self.closed[arm]=False
         if newly_closed and not self.held:
             self.attempts += 1
         if not self.robot._articulation_view.is_physics_handle_valid(): og.sim.update_handles()
@@ -279,8 +289,9 @@ class FetchDisposeEnv:
         canvas=Image.new("RGB",(1280,720))
         rgb=arr(og.sim.viewer_camera.get_obs()[0]["rgb"])[...,:3]
         canvas.paste(Image.fromarray(rgb).resize((960,640)),(0,64))
-        for i,key in enumerate(["head","left_wrist","right_wrist"]):
-            canvas.paste(Image.fromarray(observation["rgb"][key]).resize((208,208)),(992,64+i*208))
+        panel_height=min(208,640//len(self.cameras))
+        for i,key in enumerate(self.cameras):
+            canvas.paste(Image.fromarray(observation["rgb"][key]).resize((208,panel_height)),(992,64+i*panel_height))
         draw=ImageDraw.Draw(canvas)
         draw.text((12,10),f"FETCH AND DISPOSE | {label} | {self.steps*self.dt:.2f}s",fill="white")
         draw.text((12,32),self.episode["instruction"],fill="white")
